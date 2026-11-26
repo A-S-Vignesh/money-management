@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dateString, moneyAmount } from "./common";
 
 // Budget periods
 export const budgetPeriods = [
@@ -32,14 +33,15 @@ export const createBudgetSchema = z.object({
   category: z.enum(budgetCategoryNames, {
     message: "Please select a valid category",
   }),
-  allocated: z
-    .number({ message: "Allocated amount must be a number" })
-    .positive("Allocated amount must be greater than zero"),
+  allocated: moneyAmount("Allocated amount"),
   period: z.enum(budgetPeriods, {
     message: "Please select a valid period",
   }),
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
+  // Accepted (clients send their local window) but NOT trusted: the API
+  // derives startDate/endDate from `period` on create and update. Still
+  // validated so junk can't reach the server as a "date".
+  startDate: dateString().optional(),
+  endDate: dateString().optional(),
 });
 
 // Schema for updating a budget (all fields optional)

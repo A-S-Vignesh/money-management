@@ -17,6 +17,13 @@ export interface ITransaction extends Document {
   // Optional link to an investment Holding. Set on buy/sell/dividend transactions
   // so reports can roll up activity per holding without recomputing from scratch.
   holdingId?: mongoose.Types.ObjectId | null;
+  // ── Bank-statement import provenance ─────────────────────────────────────
+  // source       → "manual" (default) or "import"
+  // importHash   → deterministic per-row fingerprint (see lib/import/normalize)
+  //                used to make re-importing an overlapping statement idempotent.
+  //                Backed by a partial-unique index below.
+  source?: "manual" | "import";
+  importHash?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -64,6 +71,14 @@ const TransactionSchema: Schema<ITransaction> = new mongoose.Schema(
       ref: "Holding",
       default: null,
     },
+    source: {
+      type: String,
+      enum: ["manual", "import"],
+      default: "manual",
+    },
+    importHash: {
+      type: String,
+    },
   },
   { timestamps: true },
 );
@@ -78,6 +93,17 @@ TransactionSchema.index({ fromAccountId: 1, date: -1 });
 TransactionSchema.index({ toAccountId: 1, date: -1 });
 // Holding-scoped queries: per-holding activity feeds, P&L rollups.
 TransactionSchema.index({ holdingId: 1, date: -1 }, { sparse: true });
+// Idempotent imports: the same statement row can never be inserted twice for a
+// user. Partial so only imported rows (which carry importHash) are constrained;
+// manual transactions are unaffected. This is the DB-level backstop behind the
+// app-level dedup in the import commit route.
+TransactionSchema.index(
+  { userId: 1, importHash: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { importHash: { $exists: true } },
+  },
+);
 
 const Transaction: Model<ITransaction> =
   mongoose.models.Transaction ||

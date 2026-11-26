@@ -43,6 +43,7 @@ import { Card } from "@/components/ui/Card";
 import { Section } from "@/components/ui/Section";
 import { tint } from "@/lib/colors";
 import { Tokens } from "@/lib/design";
+import { APP_VERSION } from "@/lib/appInfo";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
 
 const PRIVACY_EMAIL = "contact@codolve.com";
@@ -392,7 +393,7 @@ export default function LegalScreen() {
               letterSpacing: 0.3,
             }}
           >
-            Money Nest · v0.1.0
+            Money Nest · v{APP_VERSION}
           </Text>
         </ScrollView>
       </SafeAreaView>
@@ -606,3 +607,7 @@ function ActionTile({
   );
 }
 
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

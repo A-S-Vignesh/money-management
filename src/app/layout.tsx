@@ -3,10 +3,9 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./Providers";
 import ServiceWorkerProvider from "@/components/ServiceWorkerProvider";
-import Navbar from "@/landingcomponents/Navbar";
-import Footer from "@/landingcomponents/Footer";
 import LayoutWrapper from "@/landingcomponents/LayoutWrapper";
 import ThemeProvider from "@/components/ThemeProvider";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "./siteConfig";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -19,9 +18,34 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Money Nest",
-  description:
-    "A simple and beautiful personal finance app. Track spending, set budgets, and achieve your financial goals.",
+  // Resolves relative OpenGraph/canonical URLs against the real origin.
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: `${SITE_NAME} — Personal finance, simplified`,
+    template: `%s · ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} — Personal finance, simplified`,
+    description: SITE_DESCRIPTION,
+    url: "/",
+    locale: "en_IN",
+    images: [
+      {
+        url: "/screenshots/laptop.png",
+        alt: "Money Nest dashboard",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `${SITE_NAME} — Personal finance, simplified`,
+    description: SITE_DESCRIPTION,
+    images: ["/screenshots/laptop.png"],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

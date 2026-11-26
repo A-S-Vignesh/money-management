@@ -1,20 +1,20 @@
-
-
+// app/api/notifications/mark-all-read/route.ts
+//
+// PATCH → mark every unread notification for the user as read.
 import { connectToDatabase } from "@/lib/mongodb";
 import Notification from "@/models/Notification";
 import { getUserId } from "@/lib/mobileAuth";
 
-// PATCH: Mark all notifications as read
 export async function PATCH(req: Request) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
   try {
+    const userId = await getUserId(req);
+    if (!userId) {
+      return Response.json(
+        { message: "Unauthorized", type: "error", success: false },
+        { status: 401 },
+      );
+    }
+
     await connectToDatabase();
 
     const result = await Notification.updateMany(

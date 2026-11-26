@@ -11,6 +11,9 @@ export interface IAccount extends Omit<Document, "_id"> {
   type: "bank" | "cash" | "credit" | "investment" | "system" | "goal" | "other";
   /** User-chosen card colour (hex). Optional — UI falls back when missing. */
   color?: string;
+  /** Last 4 digits of the bank account number — safe to display. The full
+   *  number is never sent to the client (only last4 + a server-side hash). */
+  accountNumberLast4?: string;
   createdAt: Date;
   updatedAt: Date;
 }

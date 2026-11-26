@@ -7,6 +7,10 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "channel": "development",
+      "env": {
+        "APP_ENV": "development"
+      },
       "android": {
         "buildType": "apk",
         "gradleCommand": ":app:assembleDebug"
@@ -14,11 +18,23 @@
     },
     "preview": {
       "distribution": "internal",
+      "channel": "preview",
+      "env": {
+        "APP_ENV": "preview",
+        "EXPO_PUBLIC_API_BASE_URL": "https://moneynestapp.vercel.app",
+        "EXPO_PUBLIC_AUTH_BASE_URL": "https://moneynestapp.vercel.app"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "channel": "production",
+      "env": {
+        "APP_ENV": "production",
+        "EXPO_PUBLIC_API_BASE_URL": "https://moneynestapp.vercel.app",
+        "EXPO_PUBLIC_AUTH_BASE_URL": "https://moneynestapp.vercel.app"
+      },
       "android": {
         "buildType": "app-bundle"
       },

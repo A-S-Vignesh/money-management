@@ -496,3 +496,7 @@ function FaqRow({
   );
 }
 
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

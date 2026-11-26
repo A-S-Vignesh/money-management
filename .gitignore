@@ -39,8 +39,10 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (can opt-in for committing if needed). The example file holds
+# only variable names + comments and IS committed.
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -50,3 +52,19 @@ yarn-error.log*
 next-env.d.ts
 
 certificates
+
+# Sentry CLI config written by `sentry-cli login` / the wizard (holds a token)
+.sentryclirc
+.env.sentry-build-plugin
+
+# Real personal financial data (bank statements used to test the importer).
+# Never commit these — keep sample fixtures anonymised under tests/ instead.
+private/
+
+# Claude Code local state: per-machine permission allow-lists, session
+# scratchpad paths, local memory. Shareable config (custom commands/agents/
+# skills) can still be committed explicitly.
+.claude/*
+!.claude/commands/
+!.claude/agents/
+!.claude/skills/

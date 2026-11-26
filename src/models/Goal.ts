@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import { isDeadlineAcceptable } from "@/validations/goal";
 
 export interface IGoal extends Document {
   userId: mongoose.Types.ObjectId;
@@ -46,10 +47,22 @@ const GoalSchema: Schema<IGoal> = new Schema(
     deadline: {
       type: Date,
       validate: {
-        validator: function (value: Date) {
-          return !value || value > new Date();
+        // Only a NEW or CHANGED deadline must not be in the past. The old
+        // `value > new Date()` ran on every save(), so any goal past its
+        // deadline could never be saved again — which broke goal-completion
+        // sync for exactly the goals most likely to be touched.
+        validator: function (this: unknown, value?: Date | null) {
+          if (!value) return true;
+          if (this instanceof mongoose.Document) {
+            if (!this.isNew && !this.isModified("deadline")) return true;
+            return isDeadlineAcceptable(value);
+          }
+          // Update validators (`this` is a Query, or undefined): the routes
+          // already enforce isDeadlineAcceptable() — and only when the
+          // deadline actually changes — so don't second-guess them here.
+          return true;
         },
-        message: "Deadline must be a future date",
+        message: "Deadline cannot be in the past",
       },
     },
     color: {
@@ -60,6 +73,15 @@ const GoalSchema: Schema<IGoal> = new Schema(
   },
   { timestamps: true }
 );
+
+// Indexes match the real query shapes:
+//   • Goal.findOne({ accountId })  — goal-completion sync after EVERY
+//     transaction that touches a goal account (lib/recomputeBalance.ts)
+//   • { userId } + createdAt sort  — goals list / dashboard / export
+//   • { userId, isCompleted, deadline range } — deadline-reminder cron
+GoalSchema.index({ accountId: 1 });
+GoalSchema.index({ userId: 1, createdAt: -1 });
+GoalSchema.index({ userId: 1, isCompleted: 1, deadline: 1 });
 
 // ✅ Strongly typed model
 const Goal: Model<IGoal> =

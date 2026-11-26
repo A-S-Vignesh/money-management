@@ -110,23 +110,23 @@ export default function OnboardingChecklist({
   const pct = (completed / total) * 100;
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-violet-50 p-5 md:p-6 shadow-sm">
+    <div className="relative overflow-hidden rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-gradient-to-br from-indigo-50 via-white to-violet-50 dark:from-indigo-950/40 dark:via-gray-900 dark:to-violet-950/40 p-5 md:p-6 shadow-sm">
       {/* Decorative sparkle */}
-      <div className="absolute -top-6 -right-6 w-24 h-24 bg-indigo-200/30 rounded-full blur-2xl pointer-events-none" />
+      <div className="absolute -top-6 -right-6 w-24 h-24 bg-indigo-200/30 dark:bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
 
       {/* Dismiss */}
       <button
         onClick={dismiss}
         disabled={dismissing}
         aria-label="Dismiss welcome card"
-        className="absolute top-3 right-3 p-1.5 rounded-full text-gray-400 dark:text-gray-500 hover:text-gray-600 hover:bg-white/70 transition-colors disabled:opacity-50"
+        className="absolute top-3 right-3 p-1.5 rounded-full text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-white/70 dark:hover:bg-gray-800/70 transition-colors disabled:opacity-50"
       >
         <X size={16} />
       </button>
 
       {/* Header */}
       <div className="flex items-start gap-3 mb-4">
-        <div className="bg-white dark:bg-gray-900 shadow-sm border border-indigo-100 p-2 rounded-xl">
+        <div className="bg-white dark:bg-gray-900 shadow-sm border border-indigo-100 dark:border-indigo-900/50 p-2 rounded-xl">
           <Sparkles className="text-indigo-600 dark:text-indigo-300" size={20} />
         </div>
         <div className="flex-1 min-w-0 pr-6">
@@ -149,7 +149,7 @@ export default function OnboardingChecklist({
             {Math.round(pct)}%
           </span>
         </div>
-        <div className="w-full bg-white/70 rounded-full h-1.5 overflow-hidden">
+        <div className="w-full bg-white/70 dark:bg-gray-800/70 rounded-full h-1.5 overflow-hidden">
           <div
             className="h-1.5 bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full transition-all duration-500"
             style={{ width: `${pct}%` }}
@@ -170,8 +170,8 @@ export default function OnboardingChecklist({
 function StepRow({ step }: { step: Step }) {
   const className = `group flex items-center gap-3 p-3 rounded-xl border transition-all ${
     step.done
-      ? "bg-white/60 border-green-200"
-      : "bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 hover:border-indigo-300 hover:shadow-sm"
+      ? "bg-white/60 dark:bg-gray-900/60 border-green-200 dark:border-green-900/50"
+      : "bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 hover:border-indigo-300 dark:hover:border-indigo-600 hover:shadow-sm"
   }`;
 
   const inner = (
@@ -180,7 +180,7 @@ function StepRow({ step }: { step: Step }) {
         className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
           step.done
             ? "bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300"
-            : "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 group-hover:bg-indigo-200"
+            : "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 group-hover:bg-indigo-200 dark:group-hover:bg-indigo-800/60"
         }`}
       >
         {step.done ? <Check size={16} strokeWidth={3} /> : step.icon}

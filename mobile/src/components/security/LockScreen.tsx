@@ -12,56 +12,55 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import * as LocalAuthentication from "expo-local-authentication";
 import { Fingerprint, LogOut } from "lucide-react-native";
 
 import { Tokens } from "@/lib/design";
 import { useAuth } from "@/lib/auth";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
-import { useSecurity } from "@/lib/security";
+import { authenticateDevice, useSecurity } from "@/lib/security";
+import { logout } from "@/lib/session";
 
 export function LockScreen() {
   const dark = useColorScheme() === "dark";
   const unlock = useSecurity((s) => s.unlock);
-  const signOut = useAuth((s) => s.signOut);
   const userName = useAuth((s) => s.user?.name);
   const userEmail = useAuth((s) => s.user?.email);
 
   const [authing, setAuthing] = useState(false);
-  // Prevent double-prompt: useEffect under StrictMode / fast-refresh can
-  // run twice, and `authenticateAsync` enqueues prompts on iOS.
-  const didAutoPromptRef = useRef(false);
+  // Ref (not state) guard against a double prompt: the auto-prompt timer
+  // and a fast tap can both fire before a re-render, and iOS queues a
+  // second system sheet.
+  const authingRef = useRef(false);
 
   const promptUnlock = async () => {
-    if (authing) return;
+    if (authingRef.current) return;
+    authingRef.current = true;
     setAuthing(true);
     try {
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: "Unlock Money Nest",
-        cancelLabel: "Cancel",
-        // Falls back to device passcode/PIN automatically if biometric
-        // hardware is unavailable, not enrolled, or repeatedly fails —
-        // matches every banking app on the platform.
-        disableDeviceFallback: false,
-      });
+      // Strong biometrics with device passcode/PIN fallback. Going through
+      // authenticateDevice also tells AppLockGate to ignore the AppState
+      // churn the system sheet causes (no re-lock loop).
+      const result = await authenticateDevice("Unlock Money Nest");
       if (result.success) {
         unlock();
       }
-    } catch (e) {
-      console.warn("[lock] biometric prompt failed", e);
+    } catch {
+      // Prompt couldn't be shown — the Unlock button stays available.
     } finally {
+      authingRef.current = false;
       setAuthing(false);
     }
   };
 
   useEffect(() => {
-    if (didAutoPromptRef.current) return;
-    didAutoPromptRef.current = true;
     // Tiny delay so the overlay paints before the system sheet animates
     // in on top — without this Android sometimes shows the sheet over a
-    // blank surface for one frame.
+    // blank surface for one frame. StrictMode's mount→unmount→mount
+    // clears the first timer, so only one prompt fires.
     const id = setTimeout(promptUnlock, 120);
     return () => clearTimeout(id);
+    // Mount-only by design.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const confirmSignOut = () => {
@@ -74,7 +73,9 @@ export function LockScreen() {
           text: "Sign out",
           style: "destructive",
           onPress: async () => {
-            await signOut();
+            // Full logout (revokes the server session too), not just a
+            // local wipe — the device may be in someone else's hands.
+            await logout();
             unlock();
           },
         },
@@ -88,6 +89,9 @@ export function LockScreen() {
     <View
       collapsable={false}
       pointerEvents="auto"
+      // Keeps VoiceOver focus inside the lock; AppLockGate hides the app
+      // content underneath from TalkBack.
+      accessibilityViewIsModal
       style={{
         position: "absolute",
         top: 0,

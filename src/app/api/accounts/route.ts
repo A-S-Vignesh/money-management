@@ -3,21 +3,26 @@ import { connectToDatabase } from "@/lib/mongodb";
 import Account from "@/models/Account";
 import Transaction from "@/models/Transaction";
 import { createAccountSchema } from "@/validations/account";
-import mongoose from "mongoose";
+import { deriveAccountNumberFields } from "@/lib/crypto";
+import { runInTransaction } from "@/lib/mongoTransaction";
+import { roundMoney } from "@/lib/money";
+
+const unauthorized = () =>
+  Response.json(
+    { message: "Unauthorized", type: "error", success: false },
+    { status: 401 },
+  );
 
 export async function GET(req: Request) {
   const userId = await getUserId(req);
 
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "Error", success: false },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
-  await connectToDatabase();
-
   try {
+    await connectToDatabase();
+
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const limit = Math.min(
@@ -74,16 +79,21 @@ export async function POST(req: Request) {
   const userId = await getUserId(req);
 
   if (!userId) {
+    return unauthorized();
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
     return Response.json(
-      { message: "Unauthorized", type: "Error", success: false },
-      { status: 401 },
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
     );
   }
 
-  await connectToDatabase();
-
   try {
-    const body = await req.json();
+    await connectToDatabase();
 
     // Validate with Zod
     const parsed = createAccountSchema.safeParse(body);
@@ -100,21 +110,21 @@ export async function POST(req: Request) {
       );
     }
 
-    const openingBalance = parsed.data.balance ?? 0;
+    const openingBalance = roundMoney(parsed.data.balance ?? 0);
 
-    // MongoDB sessions/transactions only work on replica sets (not local
-    // standalone MongoDB) — gate on prod, matching the transactions routes.
-    const isProd = process.env.NODE_ENV === "production";
-    let dbSession: mongoose.ClientSession | undefined = undefined;
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
+    // Never persist the raw account number — derive last4 + keyed hash (+ optional
+    // ciphertext) and drop the plaintext from the stored document.
+    const { accountNumber, ...accountData } = parsed.data;
+    const numberFields = accountNumber
+      ? deriveAccountNumberFields(accountNumber)
+      : {};
 
-    try {
-      const [newAccount] = await Account.create(
-        [{ ...parsed.data, userId }],
-        isProd ? { session: dbSession } : undefined,
+    // Account + its opening-balance row are created atomically, so the
+    // account can never exist with a balance its ledger doesn't explain.
+    const newAccount = await runInTransaction(async (session) => {
+      const [created] = await Account.create(
+        [{ ...accountData, ...numberFields, balance: openingBalance, userId }],
+        { session },
       );
 
       // Book the opening balance as a transaction so Account.balance stays
@@ -127,38 +137,28 @@ export async function POST(req: Request) {
             {
               userId,
               type: "opening",
-              toAccountId: newAccount._id,
+              toAccountId: created._id,
               amount: openingBalance,
               category: "Opening Balance",
               description: "Opening balance",
               date: new Date(),
             },
           ],
-          isProd ? { session: dbSession } : undefined,
+          { session },
         );
       }
+      return created;
+    });
 
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-
-      return Response.json(
-        {
-          message: "Account Created Successfully",
-          type: "success",
-          success: true,
-          data: newAccount,
-        },
-        { status: 201 },
-      );
-    } catch (txError) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
-      }
-      throw txError;
-    }
+    return Response.json(
+      {
+        message: "Account Created Successfully",
+        type: "success",
+        success: true,
+        data: newAccount,
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("POST /api/accounts error:", error);
     return Response.json(

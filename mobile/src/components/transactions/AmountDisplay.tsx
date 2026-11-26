@@ -3,6 +3,8 @@
 
 import { Text, View } from "react-native";
 
+import { useCurrency } from "@/lib/currency";
+
 interface Props {
   /** String form so we can show partial entry like "1." or empty as "0". */
   amount: string;
@@ -10,6 +12,7 @@ interface Props {
 
 export function AmountDisplay({ amount }: Props) {
   const empty = !amount;
+  const symbol = useCurrency((s) => s.info().symbol);
   return (
     <View style={{ alignItems: "center", paddingVertical: 8, marginBottom: 14 }}>
       <Text
@@ -29,7 +32,7 @@ export function AmountDisplay({ amount }: Props) {
           className="text-fg-muted dark:text-fg-dark-muted"
           style={{ fontSize: 24, fontWeight: "500" }}
         >
-          ₹
+          {symbol}
         </Text>
         <Text
           className={

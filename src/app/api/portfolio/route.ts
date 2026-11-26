@@ -12,15 +12,16 @@ import mongoose from "mongoose";
 import { getUserId } from "@/lib/mobileAuth";
 
 export async function GET(req: Request) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
   try {
+    // Inside the try: getUserId can throw on a DB error → JSON 500.
+    const userId = await getUserId(req);
+    if (!userId) {
+      return Response.json(
+        { message: "Unauthorized", type: "error", success: false },
+        { status: 401 },
+      );
+    }
+
     await connectToDatabase();
 
     const userObjectId = new mongoose.Types.ObjectId(userId);

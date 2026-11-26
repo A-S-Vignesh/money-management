@@ -23,11 +23,19 @@ import {
 import dayjs from "dayjs";
 import { Check, Trash2 } from "lucide-react-native";
 
-import { getCategoryPalette } from "@/_shared";
+import { createBudgetSchema, getCategoryPalette } from "@/_shared";
+import { moneyAmount } from "@/_shared/validations/money";
 import { getCategoryIcon } from "@/lib/categoryIcons";
 import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
+import { useCurrency } from "@/lib/currency";
 import { hapticMedium } from "@/lib/haptics";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 import {
   useAddBudget,
   useDeleteBudget,
@@ -36,6 +44,7 @@ import {
 } from "@/hooks/useBudgets";
 
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 import { SheetHeader } from "@/components/transactions/SheetHeader";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
 
@@ -93,6 +102,7 @@ function periodWindow(period: Period): { startDate: string; endDate: string } {
 
 export function BudgetSheet({ visible, onClose, editing }: Props) {
   const dark = useColorScheme() === "dark";
+  const symbol = useCurrency((s) => s.info().symbol);
 
   const [category, setCategory] = useState<string>(editing?.category ?? "Food");
   const [name, setName] = useState<string>(editing?.name ?? "");
@@ -103,10 +113,12 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
     (editing?.period as Period) ?? "Monthly",
   );
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   // Reset form when opening fresh.
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     if (editing) {
       setCategory(editing.category);
       setName(editing.name);
@@ -134,23 +146,31 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
   const palette = useMemo(() => getCategoryPalette(category), [category]);
   const Icon = useMemo(() => getCategoryIcon(category), [category]);
 
-  const numericAmount = Number(amount);
-  const canSubmit = !!category && numericAmount > 0;
+  const numericAmount = parseNumberInput(amount);
 
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const win = periodWindow(period);
+    const body = {
+      name: (name || category).trim(),
+      category,
+      allocated: numericAmount,
+      period,
+      startDate: win.startDate,
+      endDate: win.endDate,
+    };
+    // Shared schema + the server's money rule (≤ 2 decimals) on the amount.
+    const check = validateForm(createBudgetSchema, body, {
+      allocated: { schema: moneyAmount("Limit"), value: numericAmount },
+    });
+    if (!check.ok) {
+      setErrors(check.errors);
+      return;
+    }
+    setErrors({});
     hapticMedium();
     setSubmitting(true);
     try {
-      const win = periodWindow(period);
-      const body = {
-        name: (name || category).trim(),
-        category,
-        allocated: numericAmount,
-        period,
-        startDate: win.startDate,
-        endDate: win.endDate,
-      };
       if (editing) {
         await updateMut.mutateAsync(body);
       } else {
@@ -159,11 +179,15 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(
-        editing ? "Couldn't update budget" : "Couldn't create budget",
-        firstField ?? e.message ?? "Try again.",
-      );
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert(
+          editing ? "Couldn't update budget" : "Couldn't create budget",
+          e.message ?? "Try again.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -248,7 +272,9 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
             letterSpacing: -0.3,
           }}
         >
-          {numericAmount > 0 ? formatCurrency(numericAmount) : "₹0"}
+          {Number.isFinite(numericAmount) && numericAmount > 0
+            ? formatCurrency(numericAmount)
+            : formatCurrency(0)}
         </Text>
       </View>
 
@@ -344,12 +370,15 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
             marginRight: 6,
           }}
         >
-          ₹
+          {symbol}
         </Text>
         <TextInput
           keyboardType="numeric"
           value={amount}
-          onChangeText={(v) => setAmount(v.replace(/[^0-9.]/g, ""))}
+          onChangeText={(v) => {
+            setAmount(v.replace(/[^0-9.]/g, ""));
+            if (errors.allocated) setErrors((p) => ({ ...p, allocated: undefined }));
+          }}
           placeholder="0"
           placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
           style={{
@@ -363,12 +392,17 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
         />
       </View>
 
+      <FieldError message={errors.allocated} spacing={10} />
+
       {/* Quick amount chips */}
       <View style={{ flexDirection: "row", gap: 8, marginBottom: 18 }}>
         {QUICK_AMOUNTS.map((q) => (
           <Pressable
             key={q.value}
-            onPress={() => setAmount(String(q.value))}
+            onPress={() => {
+              setAmount(String(q.value));
+              setErrors((p) => ({ ...p, allocated: undefined }));
+            }}
             android_ripple={{ color: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" }}
             style={{
               flex: 1,
@@ -455,6 +489,11 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
         })}
       </View>
 
+      {/* Anything not tied to the amount input (name/category/period). */}
+      <FieldError
+        message={errors.name ?? errors.category ?? errors.period ?? errors._form}
+      />
+
       {/* Action row */}
       <View style={{ flexDirection: "row", gap: 10 }}>
         {editing ? (
@@ -478,7 +517,7 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
         ) : null}
         <Pressable
           onPress={submit}
-          disabled={!canSubmit || submitting}
+          disabled={submitting}
           android_ripple={{ color: "rgba(255,255,255,0.18)" }}
           style={{
             flex: 1,
@@ -489,7 +528,7 @@ export function BudgetSheet({ visible, onClose, editing }: Props) {
             justifyContent: "center",
             flexDirection: "row",
             gap: 8,
-            opacity: !canSubmit || submitting ? 0.5 : 1,
+            opacity: submitting ? 0.5 : 1,
             shadowColor: Tokens.brand,
             shadowOpacity: 0.35,
             shadowRadius: 12,

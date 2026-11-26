@@ -41,6 +41,9 @@ import {
 } from "lucide-react-native";
 
 import { useAuth } from "@/lib/auth";
+import { APP_VERSION } from "@/lib/appInfo";
+import { useSecurity } from "@/lib/security";
+import { logout } from "@/lib/session";
 import { useDrawer } from "@/lib/stores";
 import { Tokens } from "@/lib/design";
 import { useAccounts } from "@/hooks/useAccounts";
@@ -65,7 +68,6 @@ export function Drawer() {
   const router = useRouter();
   const pathname = usePathname();
   const user = useAuth((s) => s.user);
-  const signOut = useAuth((s) => s.signOut);
   const open = useDrawer((s) => s.open);
   const setOpen = useDrawer((s) => s.setOpen);
   const scheme = useColorScheme();
@@ -76,6 +78,10 @@ export function Drawer() {
 
   const [mounted, setMounted] = useState(false);
   const finishClose = () => setMounted(false);
+
+  // Same app-lock rule as BottomSheet: the drawer is a separate native
+  // <Modal> window above LockScreen, so take it off screen while locked.
+  const appLocked = useSecurity((s) => s.locked);
 
   useEffect(() => {
     if (open) {
@@ -135,7 +141,7 @@ export function Drawer() {
 
   const handleSignOut = async () => {
     close();
-    await signOut();
+    await logout();
     router.replace("/(auth)/login");
   };
 
@@ -155,7 +161,7 @@ export function Drawer() {
 
   return (
     <Modal
-      visible={mounted}
+      visible={mounted && !appLocked}
       transparent
       animationType="none"
       onRequestClose={close}
@@ -256,7 +262,7 @@ export function Drawer() {
                   marginTop: 2,
                 }}
               >
-                v0.1.0
+                v{APP_VERSION}
               </Text>
             </View>
             <Pressable
@@ -422,7 +428,7 @@ export function Drawer() {
               letterSpacing: 0.2,
             }}
           >
-            Money Nest · v0.1.0 · REV-FLATSTYLE
+            Money Nest · v{APP_VERSION}
           </Text>
         </View>
       </Animated.View>

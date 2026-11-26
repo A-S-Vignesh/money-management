@@ -29,6 +29,7 @@ import {
   Bar,
 } from "recharts";
 import { useReports, type ReportTimePoint } from "@/hooks/reports/useReports";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { formatCurrency } from "@/utils/formatCurrency";
 
 // ─── Period presets ──────────────────────────────────────────────────
@@ -152,6 +153,7 @@ export default function ReportsPage() {
     }
   };
 
+  const chart = useChartTheme();
   const { data, isLoading, isError, error, refetch } = useReports({
     startDate,
     endDate,
@@ -429,26 +431,22 @@ export default function ReportsPage() {
                         <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
                     <XAxis
                       dataKey="label"
-                      tick={{ fontSize: 11, fill: "#6b7280" }}
+                      tick={{ fontSize: 11, fill: chart.tick }}
                       interval="preserveStartEnd"
                       minTickGap={20}
                     />
                     <YAxis
-                      tick={{ fontSize: 11, fill: "#6b7280" }}
+                      tick={{ fontSize: 11, fill: chart.tick }}
                       tickFormatter={(v: number) =>
                         Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`
                       }
                       width={50}
                     />
                     <Tooltip
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: "1px solid #e5e7eb",
-                        fontSize: 12,
-                      }}
+                      contentStyle={chart.tooltip}
                       formatter={(val, name) => [
                         formatCurrency(Number(val)),
                         String(name).charAt(0).toUpperCase() + String(name).slice(1),
@@ -507,17 +505,14 @@ export default function ReportsPage() {
                           innerRadius={48}
                           outerRadius={80}
                           paddingAngle={2}
+                          stroke={chart.pieStroke}
                         >
                           {expensePieData.map((entry, i) => (
                             <Cell key={`s-${i}`} fill={entry.color} />
                           ))}
                         </Pie>
                         <Tooltip
-                          contentStyle={{
-                            borderRadius: 8,
-                            border: "1px solid #e5e7eb",
-                            fontSize: 12,
-                          }}
+                          contentStyle={chart.tooltip}
                           formatter={(v) => formatCurrency(Number(v))}
                         />
                         <Legend
@@ -585,12 +580,12 @@ export default function ReportsPage() {
                     >
                       <CartesianGrid
                         strokeDasharray="3 3"
-                        stroke="#f3f4f6"
+                        stroke={chart.grid}
                         horizontal={false}
                       />
                       <XAxis
                         type="number"
-                        tick={{ fontSize: 11, fill: "#6b7280" }}
+                        tick={{ fontSize: 11, fill: chart.tick }}
                         tickFormatter={(v: number) =>
                           Math.abs(v) >= 1000
                             ? `${(v / 1000).toFixed(1)}k`
@@ -600,16 +595,12 @@ export default function ReportsPage() {
                       <YAxis
                         type="category"
                         dataKey="name"
-                        tick={{ fontSize: 11, fill: "#374151" }}
+                        tick={{ fontSize: 11, fill: chart.tickStrong }}
                         width={90}
                       />
                       <Tooltip
-                        cursor={{ fill: "#f9fafb" }}
-                        contentStyle={{
-                          borderRadius: 8,
-                          border: "1px solid #e5e7eb",
-                          fontSize: 12,
-                        }}
+                        cursor={{ fill: chart.cursorFill }}
+                        contentStyle={chart.tooltip}
                         formatter={(v, name) => [
                           formatCurrency(Number(v)),
                           String(name).charAt(0).toUpperCase() + String(name).slice(1),
@@ -810,7 +801,7 @@ function TopList({
           message={empty}
         />
       ) : (
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-gray-100 dark:divide-gray-800">
           {items.map((t) => (
             <div
               key={t._id}

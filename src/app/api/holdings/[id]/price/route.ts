@@ -2,10 +2,14 @@
 //
 // POST → just update currentPrice + priceUpdatedAt. No transaction is created
 //        and no balances change — this is purely a market-value refresh.
+//        A single-document $set, so it's already atomic: no read-modify-write
+//        to race (unlike the old buy route).
 import { connectToDatabase } from "@/lib/mongodb";
 import Holding from "@/models/Holding";
 import { updatePriceSchema } from "@/validations/holding";
+import { isObjectId } from "@/validations/common";
 import { getUserId } from "@/lib/mobileAuth";
+import { roundUnitPrice } from "@/lib/money";
 
 export async function POST(
   req: Request,
@@ -20,7 +24,22 @@ export async function POST(
   }
 
   const { id } = await params;
-  const body = await req.json();
+  if (!isObjectId(id)) {
+    return Response.json(
+      { message: "Holding not found", type: "error", success: false },
+      { status: 404 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
   const parsed = updatePriceSchema.safeParse(body);
   if (!parsed.success) {
     return Response.json(
@@ -39,8 +58,10 @@ export async function POST(
     const holding = await Holding.findOneAndUpdate(
       { _id: id, userId },
       {
-        currentPrice: parsed.data.currentPrice,
-        priceUpdatedAt: new Date(),
+        $set: {
+          currentPrice: roundUnitPrice(parsed.data.currentPrice),
+          priceUpdatedAt: new Date(),
+        },
       },
       { new: true },
     );

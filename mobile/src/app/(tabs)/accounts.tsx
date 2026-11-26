@@ -20,6 +20,7 @@ import {
   CreditCard,
   Pencil,
   Plus,
+  Upload,
   Wallet,
   type LucideIcon,
 } from "lucide-react-native";
@@ -30,6 +31,7 @@ import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
 
 import { AccountSheet } from "@/components/accounts/AccountSheet";
+import { ImportStatementSheet } from "@/components/accounts/ImportStatementSheet";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Money } from "@/components/ui/Money";
@@ -56,9 +58,9 @@ function iconForType(type: AccountDoc["type"]): LucideIcon {
 function subtitleFor(account: AccountDoc): string {
   if (account.type === "cash") return "in hand";
   if (account.type === "other") return "wallet";
-  // Use the last 4 chars of the id as a visual "account number" so each
-  // bank/credit card row reads like the mock ("•• 4421").
-  const tail = account._id.slice(-4);
+  // Prefer the real masked account number; fall back to the id tail so a row
+  // without a saved number still reads like the mock ("•• 4421").
+  const tail = account.accountNumberLast4 ?? account._id.slice(-4);
   return `•• ${tail}`;
 }
 
@@ -81,6 +83,7 @@ export default function AccountsScreen() {
 
   // Sheet state
   const [sheetVisible, setSheetVisible] = useState(false);
+  const [importVisible, setImportVisible] = useState(false);
   const [editing, setEditing] = useState<AccountDoc | null>(null);
   const openCreate = () => {
     setEditing(null);
@@ -104,30 +107,55 @@ export default function AccountsScreen() {
           subtitle="All your money in one place"
           onMenu={openDrawer}
           trailing={
-            <Pressable
-              onPress={openCreate}
-              accessibilityRole="button"
-              accessibilityLabel="Add account"
-              hitSlop={6}
-              android_ripple={{ color: "rgba(255,255,255,0.18)", borderless: true }}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 12,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: Tokens.brand,
-                marginTop: 4,
-                shadowColor: Tokens.brand,
-                shadowOpacity: 0.35,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 6 },
-                elevation: 4,
-                overflow: "hidden",
-              }}
-            >
-              <Plus size={18} color="#ffffff" strokeWidth={2.4} />
-            </Pressable>
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+              <Pressable
+                onPress={() => setImportVisible(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Import statement"
+                hitSlop={6}
+                android_ripple={{ color: "rgba(0,0,0,0.06)", borderless: true }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: dark ? Tokens.cardSoftDark : Tokens.card,
+                  borderWidth: 1,
+                  borderColor: dark ? Tokens.borderDark : Tokens.border,
+                  overflow: "hidden",
+                }}
+              >
+                <Upload
+                  size={17}
+                  color={dark ? Tokens.textDarkPrimary : Tokens.text}
+                  strokeWidth={2.2}
+                />
+              </Pressable>
+              <Pressable
+                onPress={openCreate}
+                accessibilityRole="button"
+                accessibilityLabel="Add account"
+                hitSlop={6}
+                android_ripple={{ color: "rgba(255,255,255,0.18)", borderless: true }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: Tokens.brand,
+                  shadowColor: Tokens.brand,
+                  shadowOpacity: 0.35,
+                  shadowRadius: 10,
+                  shadowOffset: { width: 0, height: 6 },
+                  elevation: 4,
+                  overflow: "hidden",
+                }}
+              >
+                <Plus size={18} color="#ffffff" strokeWidth={2.4} />
+              </Pressable>
+            </View>
           }
         />
       </View>
@@ -213,6 +241,11 @@ export default function AccountsScreen() {
         visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
         editing={editing}
+      />
+
+      <ImportStatementSheet
+        visible={importVisible}
+        onClose={() => setImportVisible(false)}
       />
     </SafeAreaView>
   );
@@ -329,3 +362,7 @@ function AccountCard({
   );
 }
 
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

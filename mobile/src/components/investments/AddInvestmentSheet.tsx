@@ -45,9 +45,18 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { useAddHolding, type HoldingType } from "@/hooks/useHoldings";
 import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
+import { useCurrency } from "@/lib/currency";
 import { hapticMedium } from "@/lib/haptics";
+import { createHoldingSchema } from "@/_shared/validations/holding";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 import { SheetHeader } from "@/components/transactions/SheetHeader";
 
 interface Props {
@@ -104,6 +113,7 @@ const ASSETS: AssetMeta[] = [
 
 export function AddInvestmentSheet({ visible, onClose }: Props) {
   const dark = useColorScheme() === "dark";
+  const currencySymbol = useCurrency((s) => s.info().symbol);
 
   const [type, setType] = useState<UiType>("stock");
   const [symbol, setSymbol] = useState("");
@@ -114,10 +124,14 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
   // auto-creates a default "Brokerage" account on submit (Goals-style).
   const [brokerAccountId, setBrokerAccountId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (field: string) =>
+    setErrors((p) => (p[field] ? { ...p, [field]: undefined } : p));
 
   // Reset on each open.
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     setType("stock");
     setSymbol("");
     setUnits("");
@@ -157,38 +171,44 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
   }, [brokerAccountId, brokerAccounts]);
 
   const meta = useMemo(() => ASSETS.find((a) => a.id === type) ?? ASSETS[0], [type]);
-  const numUnits = Number(units);
-  const numPrice = Number(price);
+  const numUnits = parseNumberInput(units);
+  const numPrice = parseNumberInput(price);
   const value = numUnits > 0 && numPrice > 0 ? numUnits * numPrice : 0;
 
-  const canSubmit =
-    !!symbol.trim() && numUnits > 0 && numPrice > 0 && !!fromAccountId;
-
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    // Send accountId when the user picked a broker; omit it otherwise
+    // and let the backend auto-create the default "Brokerage" account.
+    const body = {
+      ...(brokerAccountId ? { accountId: brokerAccountId } : {}),
+      fromAccountId,
+      name: symbol.trim().toUpperCase(),
+      symbol: symbol.trim().toUpperCase(),
+      type,
+      quantity: numUnits,
+      pricePerUnit: numPrice,
+      date: dayjs().format("YYYY-MM-DD"),
+    };
+    // Mirrors the server rules: units ≤ 6dp / ≤ 1e9, price > 0, ≤ 4dp / ≤ 1e9.
+    const check = validateForm(createHoldingSchema, body);
+    if (!check.ok) {
+      setErrors(check.errors);
+      return;
+    }
+    setErrors({});
     hapticMedium();
     setSubmitting(true);
     try {
-      // Send accountId when the user picked a broker; omit it otherwise
-      // and let the backend auto-create the default "Brokerage" account.
-      await addMut.mutateAsync({
-        ...(brokerAccountId ? { accountId: brokerAccountId } : {}),
-        fromAccountId,
-        name: symbol.trim().toUpperCase(),
-        symbol: symbol.trim().toUpperCase(),
-        type,
-        quantity: numUnits,
-        pricePerUnit: numPrice,
-        date: dayjs().format("YYYY-MM-DD"),
-      });
+      await addMut.mutateAsync(body);
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(
-        "Couldn't add investment",
-        firstField ?? e.message ?? "Try again.",
-      );
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert("Couldn't add investment", e.message ?? "Try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -238,7 +258,7 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
                 fontVariant: ["tabular-nums"],
               }}
             >
-              {value > 0 ? formatCurrency(value) : "₹0"}
+              {value > 0 ? formatCurrency(value) : formatCurrency(0)}
             </Text>
           </View>
           <Text
@@ -317,7 +337,11 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
       <Label dark={dark}>Symbol</Label>
       <TextInput
         value={symbol}
-        onChangeText={(v) => setSymbol(v.toUpperCase())}
+        onChangeText={(v) => {
+          setSymbol(v.toUpperCase());
+          clearError("name");
+          clearError("symbol");
+        }}
         placeholder="e.g. AAPL, BTC, NIFTYBEES"
         placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
         autoCapitalize="characters"
@@ -334,13 +358,18 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
           marginBottom: 10,
         }}
       />
+      <FieldError message={errors.name ?? errors.symbol} spacing={8} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 18 }}>
         {meta.symbols.map((s) => {
           const active = symbol === s;
           return (
             <Pressable
               key={s}
-              onPress={() => setSymbol(s)}
+              onPress={() => {
+                setSymbol(s);
+                clearError("name");
+                clearError("symbol");
+              }}
               android_ripple={{ color: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" }}
               style={{
                 paddingHorizontal: 10,
@@ -380,20 +409,30 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
           <AmountInput
             dark={dark}
             value={units}
-            onChange={(v) => setUnits(v.replace(/[^0-9.]/g, ""))}
+            onChange={(v) => {
+              setUnits(v.replace(/[^0-9.]/g, ""));
+              clearError("quantity");
+            }}
             placeholder="0"
             prefix=""
           />
+          <View style={{ height: 8 }} />
+          <FieldError message={errors.quantity} spacing={0} />
         </View>
         <View style={{ flex: 1 }}>
           <Label dark={dark}>Avg price</Label>
           <AmountInput
             dark={dark}
             value={price}
-            onChange={(v) => setPrice(v.replace(/[^0-9.]/g, ""))}
+            onChange={(v) => {
+              setPrice(v.replace(/[^0-9.]/g, ""));
+              clearError("pricePerUnit");
+            }}
             placeholder="0"
-            prefix="₹"
+            prefix={currencySymbol}
           />
+          <View style={{ height: 8 }} />
+          <FieldError message={errors.pricePerUnit} spacing={0} />
         </View>
       </View>
 
@@ -426,7 +465,10 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
               account={a}
               active={a._id === fromAccountId}
               accentColor={Tokens.brand}
-              onPress={() => setFromAccountId(a._id)}
+              onPress={() => {
+                setFromAccountId(a._id);
+                clearError("fromAccountId");
+              }}
             />
           ))
         )}
@@ -466,10 +508,12 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
             fontStyle: "italic",
           }}
         >
-          No broker accounts yet — we'll create one called "Brokerage" for
+          No broker accounts yet — we&apos;ll create one called &quot;Brokerage&quot; for
           you. Add named brokers (Zerodha, Groww, …) under Accounts → +.
         </Text>
       )}
+
+      <FieldError message={errors.fromAccountId ?? errors.accountId ?? errors._form} />
 
       {/* Today date chip — placeholder for a future date-picker swap. */}
       <View style={{ flexDirection: "row", gap: 8, marginBottom: 22 }}>
@@ -481,12 +525,12 @@ export function AddInvestmentSheet({ visible, onClose }: Props) {
           memoises the style). */}
       <Pressable
         onPress={submit}
-        disabled={!canSubmit || submitting}
+        disabled={submitting}
         android_ripple={{ color: "rgba(255,255,255,0.18)" }}
         style={{
           borderRadius: 14,
           overflow: "hidden",
-          opacity: !canSubmit || submitting ? 0.5 : 1,
+          opacity: submitting ? 0.5 : 1,
           shadowColor: meta.color,
           shadowOpacity: 0.4,
           shadowRadius: 14,

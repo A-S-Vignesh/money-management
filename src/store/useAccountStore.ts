@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { IAccount, NewAccount, UpdateAccount } from "@/types/account";
 import { useToastStore } from "./useToastStore";
 
+// Narrow an unknown catch value to a user-facing message.
+const errorMessage = (e: unknown) =>
+  e instanceof Error ? e.message : "Something went wrong";
+
 interface AccountStore {
   accounts: IAccount[];
   loading: boolean;
@@ -31,9 +35,9 @@ export const useAccountStore = create<AccountStore>((set) => {
           throw new Error(response.message || "Failed to fetch accounts");
 
         set({ accounts: response.data, loading: false });
-      } catch (err: any) {
-        set({ error: err.message, loading: false });
-        showToast(err.message, "error");
+      } catch (err: unknown) {
+        set({ error: errorMessage(err), loading: false });
+        showToast(errorMessage(err), "error");
       }
     },
 
@@ -53,9 +57,9 @@ export const useAccountStore = create<AccountStore>((set) => {
         set((state) => ({ accounts: [...state.accounts, response.data] }));
 
         showToast(response.message, response.type || "success");
-      } catch (err: any) {
-        set({ error: err.message });
-        showToast(err.message, "error");
+      } catch (err: unknown) {
+        set({ error: errorMessage(err) });
+        showToast(errorMessage(err), "error");
       }
     },
 
@@ -79,9 +83,9 @@ export const useAccountStore = create<AccountStore>((set) => {
         }));
 
         showToast(response.message, response.type || "success");
-      } catch (err: any) {
-        set({ error: err.message });
-        showToast(err.message, "error");
+      } catch (err: unknown) {
+        set({ error: errorMessage(err) });
+        showToast(errorMessage(err), "error");
       }
     },
 
@@ -99,9 +103,9 @@ export const useAccountStore = create<AccountStore>((set) => {
         }));
 
         showToast(response.message, response.type || "success");
-      } catch (err: any) {
-        set({ error: err.message });
-        showToast(err.message, "error");
+      } catch (err: unknown) {
+        set({ error: errorMessage(err) });
+        showToast(errorMessage(err), "error");
       }
     },
   };

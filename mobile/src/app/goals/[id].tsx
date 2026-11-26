@@ -389,7 +389,7 @@ export default function GoalDetailScreen() {
               No contributions yet
             </Text>
             <Text className="text-fg-muted dark:text-fg-dark-muted text-[12px] text-center mt-1">
-              Tap "+ Add money" to put your first deposit in.
+              Tap &quot;+ Add money&quot; to put your first deposit in.
             </Text>
           </Card>
         ) : (
@@ -452,3 +452,7 @@ export default function GoalDetailScreen() {
   );
 }
 
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

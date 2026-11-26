@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dateString, moneyAmount } from "./common";
 
 // Goal categories — match the chip set in the Mobile UI mock so the same
 // labels round-trip between web and mobile. Order matters: the picker
@@ -43,21 +44,39 @@ export const createGoalSchema = z.object({
     .min(2, "Goal name must be at least 2 characters")
     .max(80, "Goal name must be at most 80 characters")
     .trim(),
-  target: z
-    .number({ message: "Target amount must be a number" })
-    .positive("Target amount must be greater than zero"),
+  target: moneyAmount("Target amount"),
   category: z.enum(goalCategories, {
     message: "Please select a valid category",
   }),
   priority: z
     .enum(goalPriorities, { message: "Please select a valid priority" })
     .default("Medium"),
-  deadline: z.string().min(1, "Deadline is required"),
+  // Format only. "Not in the past" depends on the stored goal (an overdue
+  // goal must stay editable), so the routes enforce it via
+  // isDeadlineAcceptable() — on create, and on update only when it changes.
+  deadline: dateString("Deadline is required"),
   color: hexColor,
 });
 
 // Schema for updating a goal (all fields optional)
 export const updateGoalSchema = createGoalSchema.partial();
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A deadline is acceptable when it isn't before "today". Date-only strings
+ * parse as UTC midnight, so "today" is taken as the start of the current UTC
+ * day minus one day — otherwise a user west of UTC picking their own today
+ * late in the evening would be told it's in the past.
+ */
+export function isDeadlineAcceptable(deadline: Date, now = new Date()): boolean {
+  const startOfUtcDay = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
+  return deadline.getTime() >= startOfUtcDay - DAY_MS;
+}
 
 // TypeScript types
 export type CreateGoalInput = z.infer<typeof createGoalSchema>;

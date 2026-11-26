@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+// Client copy of the server's src/validations/transaction.ts (the server is
+// the source of truth and re-validates everything). It legitimately lacks the
+// server-only pieces: the system-booked "opening"/"adjustment" types, ObjectId
+// checks on account ids, and the stored-row-aware edit resolution.
+
 export const transactionTypes = ["income", "expense", "transfer"] as const;
 
 export const categoryNames = [
@@ -15,16 +20,57 @@ export const categoryNames = [
   "Other",
 ] as const;
 
+// ── Money / date rules (mirror src/lib/money.ts + src/validations/common.ts)
+// Money: finite, > 0, ≤ 1e12, at most 2 decimal places.
+
+function shiftDecimal(n: number, places: number): number {
+  const [mantissa, exp = "0"] = String(n).split("e");
+  return Number(`${mantissa}e${Number(exp) + places}`);
+}
+
+// ≤ `decimals` places, tolerating binary noise (0.1 + 0.2) but not a real
+// extra digit (12.345 fails at 2dp).
+function hasMaxDecimals(n: number, decimals: number): boolean {
+  if (!Number.isFinite(n)) return false;
+  const scaled = shiftDecimal(Math.abs(n), decimals);
+  const tolerance = Math.min(1e-3, Math.max(1, scaled) * Number.EPSILON * 8);
+  return Math.abs(scaled - Math.round(scaled)) <= tolerance;
+}
+
+function isValidDateString(s: string): boolean {
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return false;
+  const year = new Date(t).getUTCFullYear();
+  return year >= 1900 && year <= 2100;
+}
+
+const amount = z
+  .number({ message: "Amount must be a number" })
+  .positive("Amount must be greater than zero")
+  .finite("Amount must be a finite number")
+  .max(1e12, "Amount is too large")
+  .refine((v) => hasMaxDecimals(v, 2), "Amount can have at most 2 decimal places");
+
+const date = z
+  .string()
+  .min(1, "Date is required")
+  .refine(isValidDateString, "Please enter a valid date");
+
+// Transfers carry a free-text category; capped like the server's.
+const freeCategory = z
+  .string()
+  .trim()
+  .min(1, "Category is required")
+  .max(50, "Category must be at most 50 characters");
+
 const baseTransactionSchema = z.object({
   description: z
     .string()
     .min(2, "Description must be at least 2 characters")
     .max(200, "Description must be at most 200 characters")
     .trim(),
-  amount: z
-    .number({ message: "Amount must be a number" })
-    .positive("Amount must be greater than zero"),
-  date: z.string().min(1, "Date is required"),
+  amount,
+  date,
 });
 
 export const incomeTransactionSchema = baseTransactionSchema.extend({
@@ -49,7 +95,7 @@ export const transferTransactionSchema = baseTransactionSchema.extend({
   type: z.literal("transfer"),
   fromAccountId: z.string().min(1, "Please select a source account"),
   toAccountId: z.string().min(1, "Please select a destination account"),
-  category: z.string().default("Transfer"),
+  category: freeCategory.default("Transfer"),
 });
 
 export const createTransactionSchema = z.discriminatedUnion("type", [
@@ -66,12 +112,9 @@ export const updateTransactionSchema = z.object({
     .max(200, "Description must be at most 200 characters")
     .trim()
     .optional(),
-  amount: z
-    .number({ message: "Amount must be a number" })
-    .positive("Amount must be greater than zero")
-    .optional(),
-  date: z.string().min(1, "Date is required").optional(),
-  category: z.string().optional(),
+  amount: amount.optional(),
+  date: date.optional(),
+  category: freeCategory.optional(),
   fromAccountId: z.string().optional(),
   toAccountId: z.string().optional(),
 });

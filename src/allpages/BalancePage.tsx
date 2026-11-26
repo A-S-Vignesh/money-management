@@ -8,6 +8,7 @@ import { useSession } from "next-auth/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/store/useToastStore";
 import { useAccounts } from "@/hooks/accounts/useAccounts";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { useAddAccount } from "@/hooks/accounts/useAddAccount";
 import { useUpdateAccount } from "@/hooks/accounts/useUpdateAccount";
 import { useAdjustBalance } from "@/hooks/accounts/useAdjustBalance";
@@ -48,8 +49,10 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
+  Upload,
 } from "lucide-react";
 import ExportCSVButton from "@/components/ExportCSVButton";
+import ImportStatementSheet from "@/components/transactions/ImportStatementSheet";
 
 type AccountType =
   | "bank"
@@ -103,6 +106,7 @@ interface FormErrors {
   type?: string[];
   balance?: string[];
   color?: string[];
+  accountNumber?: string[];
 }
 
 // Shared palette across web + mobile. Must match `CARD_COLORS` in the
@@ -123,6 +127,7 @@ function validateAccountForm(formData: FormData): {
   errors?: FormErrors;
 } {
   const rawColor = (formData.get("color") as string) || "";
+  const rawAccountNumber = ((formData.get("accountNumber") as string) || "").trim();
   const raw = {
     name: (formData.get("name") as string) || "",
     type: (formData.get("type") as string) || "",
@@ -130,6 +135,8 @@ function validateAccountForm(formData: FormData): {
     // Only send a colour if the user picked one — omitted keys pass Zod's
     // optional check; an empty string would fail the hex regex.
     ...(rawColor ? { color: rawColor } : {}),
+    // Same for account number — omit when blank so the optional check passes.
+    ...(rawAccountNumber ? { accountNumber: rawAccountNumber } : {}),
   };
 
   const result = createAccountSchema.safeParse(raw);
@@ -196,6 +203,7 @@ export default function BalancePage() {
     error: accountsErrorObj,
     refetch: refetchAccounts,
   } = useAccounts({ page, limit });
+  const chart = useChartTheme();
 
   const { data: transactionsData, isLoading: transactionsLoading } =
     useTransactions();
@@ -216,6 +224,7 @@ export default function BalancePage() {
   const [editAccount, setEditAccount] = useState<IAccount | null>(null);
   const [formErrors, setFormErrors] = useState<FormErrors>({});
   const [accountToDelete, setAccountToDelete] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
   // Selected colour for whichever modal is open — feeds the hidden
   // `color` input that's read by validateAccountForm.
   const [selectedColor, setSelectedColor] = useState<string>(CARD_COLORS[0]);
@@ -559,12 +568,12 @@ export default function BalancePage() {
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="#f3f4f6"
+                    stroke={chart.grid}
                     horizontal={false}
                   />
                   <XAxis
                     type="number"
-                    tick={{ fontSize: 11, fill: "#6b7280" }}
+                    tick={{ fontSize: 11, fill: chart.tick }}
                     tickFormatter={(v: number) =>
                       Math.abs(v) >= 1000
                         ? `${(v / 1000).toFixed(1)}k`
@@ -574,16 +583,12 @@ export default function BalancePage() {
                   <YAxis
                     type="category"
                     dataKey="name"
-                    tick={{ fontSize: 11, fill: "#374151" }}
+                    tick={{ fontSize: 11, fill: chart.tickStrong }}
                     width={90}
                   />
                   <Tooltip
-                    cursor={{ fill: "#f9fafb" }}
-                    contentStyle={{
-                      borderRadius: 8,
-                      border: "1px solid #e5e7eb",
-                      fontSize: 12,
-                    }}
+                    cursor={{ fill: chart.cursorFill }}
+                    contentStyle={chart.tooltip}
                     formatter={(value) => [
                       formatCurrency(Number(value)),
                       "Balance",
@@ -669,6 +674,15 @@ export default function BalancePage() {
             </button>
 
             <button
+              onClick={() => setShowImport(true)}
+              title="Import transactions from a bank statement (.xls/.xlsx/.csv)"
+              className="flex items-center gap-2 px-3 md:px-4 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            >
+              <Upload size={16} />
+              <span className="hidden sm:inline">Import</span>
+            </button>
+
+            <button
               onClick={() => {
                 setShowAddForm(true);
                 setFormErrors({});
@@ -729,7 +743,7 @@ export default function BalancePage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {accounts.map((account) => (
                   <tr key={account._id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
                     <td className="py-4 px-6">
@@ -759,7 +773,11 @@ export default function BalancePage() {
                           <div className="font-medium text-gray-900 dark:text-gray-100">
                             {account.name}
                           </div>
-                          <div className="text-sm text-gray-500 dark:text-gray-400">•••• 1234</div>
+                          <div className="text-sm text-gray-500 dark:text-gray-400">
+                            {account.accountNumberLast4
+                              ? `•••• ${account.accountNumberLast4}`
+                              : "—"}
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -858,7 +876,10 @@ export default function BalancePage() {
                             {account.name}
                           </div>
                           <div className="text-[11px] text-gray-500 dark:text-gray-400 capitalize mt-0.5 truncate">
-                            {account.type} •••• 1234
+                            {account.type}
+                            {account.accountNumberLast4
+                              ? ` •••• ${account.accountNumberLast4}`
+                              : ""}
                           </div>
                         </div>
                       </div>
@@ -1012,7 +1033,7 @@ export default function BalancePage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {[...transactions]
                   .sort(
                     (a, b) =>
@@ -1148,7 +1169,7 @@ export default function BalancePage() {
                       name="name"
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.name
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                       placeholder="e.g. Cash, HDFC Bank, Wallet"
@@ -1170,7 +1191,7 @@ export default function BalancePage() {
                       defaultValue=""
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.type
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -1197,6 +1218,36 @@ export default function BalancePage() {
                 </div>
                 <div className="mt-4">
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Account Number{" "}
+                    <span className="text-gray-400 dark:text-gray-500 font-normal">
+                      (optional)
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    name="accountNumber"
+                    autoComplete="off"
+                    className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
+                      formErrors.accountNumber
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
+                        : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    }`}
+                    placeholder="e.g. 035100050314773"
+                  />
+                  {formErrors.accountNumber ? (
+                    <p className="mt-1 text-sm text-red-600 dark:text-red-300">
+                      {formErrors.accountNumber[0]}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                      Stored securely — we only keep the last 4 digits visible.
+                      Used to match imported statements.
+                    </p>
+                  )}
+                </div>
+                <div className="mt-4">
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Initial Balance (₹)
                   </label>
                   <input
@@ -1204,7 +1255,7 @@ export default function BalancePage() {
                     name="balance"
                     className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                       formErrors.balance
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                     placeholder="0.00"
@@ -1286,7 +1337,7 @@ export default function BalancePage() {
                       defaultValue={editAccount?.name || ""}
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.name
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                       placeholder="e.g. Cash, HDFC Bank, Wallet"
@@ -1308,7 +1359,7 @@ export default function BalancePage() {
                       defaultValue={editAccount?.type || ""}
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.type
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -1325,6 +1376,39 @@ export default function BalancePage() {
                     )}
                   </div>
                 </div>
+                {/* Account Number — leave blank to keep the existing one. We
+                    can't pre-fill the full number (only the last 4 are stored
+                    in readable form), so the current value shows as a hint. */}
+                <div className="mt-4">
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Account Number{" "}
+                    <span className="text-gray-400 dark:text-gray-500 font-normal">
+                      (optional)
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    name="accountNumber"
+                    autoComplete="off"
+                    className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
+                      formErrors.accountNumber
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
+                        : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    }`}
+                    placeholder={
+                      editAccount?.accountNumberLast4
+                        ? `Currently •••• ${editAccount.accountNumberLast4} — type to change`
+                        : "e.g. 035100050314773"
+                    }
+                  />
+                  {formErrors.accountNumber && (
+                    <p className="mt-1 text-sm text-red-600 dark:text-red-300">
+                      {formErrors.accountNumber[0]}
+                    </p>
+                  )}
+                </div>
+
                   {/* Balance — editable. Changing it books an `adjustment`
                       transaction for the difference (it doesn't overwrite the
                       stored value), so the balance stays derivable and you get
@@ -1356,7 +1440,7 @@ export default function BalancePage() {
                         defaultValue={editAccount?.balance ?? 0}
                         className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                           formErrors.balance
-                            ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                            ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                             : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                         }`}
                       />
@@ -1420,6 +1504,12 @@ export default function BalancePage() {
         title="Delete Account"
         description="Are you sure you want to delete this account and its associated data?"
         isLoading={deleteAccountMutation.isPending}
+      />
+
+      {/* ─── Import Statement Sheet ──────────────────────────────────── */}
+      <ImportStatementSheet
+        open={showImport}
+        onClose={() => setShowImport(false)}
       />
     </div>
   );

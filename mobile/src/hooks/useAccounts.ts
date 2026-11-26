@@ -19,6 +19,9 @@ export interface AccountDoc {
   /** Hex card color picked in the AccountSheet. Optional — UI falls back
    *  to a deterministic color when missing. */
   color?: string;
+  /** Last 4 digits of the bank account number — safe to display. The full
+   *  number is never sent to the client (only last4 + a server-side hash). */
+  accountNumberLast4?: string;
   isSystem?: boolean;
   isDeleted?: boolean;
   createdAt?: string;
@@ -30,6 +33,9 @@ export interface CreateAccountInput {
   type: AccountDoc["type"];
   balance: number;
   color?: string;
+  /** Raw bank account number. The server derives last4 + a keyed hash and
+   *  never stores the plaintext. Optional. */
+  accountNumber?: string;
 }
 
 // Update doesn't accept balance — balance is derived from transactions and
@@ -38,6 +44,7 @@ export interface UpdateAccountInput {
   name?: string;
   type?: AccountDoc["type"];
   color?: string;
+  accountNumber?: string;
 }
 
 export function useAccounts(params: { includeGoals?: boolean } = {}) {

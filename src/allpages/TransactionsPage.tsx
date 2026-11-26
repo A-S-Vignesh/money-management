@@ -497,7 +497,7 @@ export default function TransactionsPage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {transactions.length > 0 ? (
                   transactions.map((transaction) => (
                     <tr key={transaction._id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
@@ -941,7 +941,7 @@ export default function TransactionsPage() {
                     placeholder="e.g. Grocery shopping"
                     className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                       formErrors.description
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                   />
@@ -967,7 +967,7 @@ export default function TransactionsPage() {
                       step="0.01"
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.amount
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     />
@@ -993,7 +993,7 @@ export default function TransactionsPage() {
                       }
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.date
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     />
@@ -1016,7 +1016,7 @@ export default function TransactionsPage() {
                       defaultValue={editTransaction?.category || ""}
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.category
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -1059,7 +1059,7 @@ export default function TransactionsPage() {
                       defaultValue={editTransaction?.fromAccountId || ""}
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.fromAccountId
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -1099,7 +1099,7 @@ export default function TransactionsPage() {
                       defaultValue={editTransaction?.toAccountId || ""}
                       className={`w-full px-4 py-2 border rounded-xl text-base md:text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.toAccountId
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >

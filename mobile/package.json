@@ -13,7 +13,10 @@
     "prebuild": "expo prebuild",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "reset-project": "node ./scripts/reset-project.js"
+    "reset-project": "node ./scripts/reset-project.js",
+    "build:production:android": "eas build --profile production --platform android",
+    "update:preview": "eas update --channel preview --environment preview",
+    "update:production": "eas update --channel production --environment production"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -21,14 +24,18 @@
     "@react-navigation/bottom-tabs": "^7.15.5",
     "@react-navigation/elements": "^2.9.10",
     "@react-navigation/native": "^7.1.33",
+    "@sentry/react-native": "~7.11.0",
     "@tanstack/query-async-storage-persister": "^5.100.13",
     "@tanstack/react-query": "^5.100.11",
     "@tanstack/react-query-persist-client": "^5.100.13",
     "dayjs": "^1.11.20",
     "expo": "~55.0.24",
+    "expo-build-properties": "~55.0.18",
     "expo-constants": "~55.0.16",
+    "expo-crypto": "~55.0.19",
     "expo-dev-client": "^55.0.34",
     "expo-device": "~55.0.17",
+    "expo-document-picker": "~55.0.14",
     "expo-file-system": "~55.0.22",
     "expo-font": "~55.0.7",
     "expo-glass-effect": "~55.0.11",
@@ -39,12 +46,14 @@
     "expo-local-authentication": "^55.0.14",
     "expo-notifications": "^55.0.23",
     "expo-router": "~55.0.14",
+    "expo-screen-capture": "~55.0.18",
     "expo-secure-store": "^55.0.14",
     "expo-sharing": "~55.0.20",
     "expo-splash-screen": "~55.0.21",
     "expo-status-bar": "~55.0.6",
     "expo-symbols": "~55.0.8",
     "expo-system-ui": "~55.0.18",
+    "expo-updates": "~55.0.33",
     "expo-web-browser": "~55.0.16",
     "lucide-react-native": "^1.16.0",
     "nativewind": "^4.2.4",
@@ -66,7 +75,11 @@
     "zustand": "^5.0.13"
   },
   "devDependencies": {
+    "@expo/ngrok": "^4.1.3",
     "@types/react": "~19.2.2",
+    "babel-plugin-transform-remove-console": "^6.9.4",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~55.0.1",
     "typescript": "~5.9.2"
   },
   "private": true

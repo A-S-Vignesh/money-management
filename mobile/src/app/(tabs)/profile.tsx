@@ -36,6 +36,8 @@ import {
 
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { APP_VERSION } from "@/lib/appInfo";
+import { logout } from "@/lib/session";
 import { useDrawer } from "@/lib/stores";
 import { useAccounts, type AccountDoc } from "@/hooks/useAccounts";
 import { useProfile } from "@/hooks/useProfile";
@@ -66,7 +68,6 @@ export default function ProfileScreen() {
   const router = useRouter();
   const dark = useColorScheme() === "dark";
   const user = useAuth((s) => s.user);
-  const signOut = useAuth((s) => s.signOut);
   const openDrawer = useDrawer((s) => s.toggle);
 
   const { data: accountsRaw = [], isLoading: accountsLoading } = useAccounts({
@@ -114,7 +115,7 @@ export default function ProfileScreen() {
     .join("");
 
   const handleSignOut = async () => {
-    await signOut();
+    await logout();
     router.replace("/(auth)/login");
   };
 
@@ -354,7 +355,7 @@ export default function ProfileScreen() {
                 No accounts yet
               </Text>
               <Text className="text-fg-muted dark:text-fg-dark-muted text-[12px] text-center mt-1">
-                Tap "+ Add" to create your first.
+                Tap &quot;+ Add&quot; to create your first.
               </Text>
             </Card>
           ) : (
@@ -423,7 +424,7 @@ export default function ProfileScreen() {
             letterSpacing: 0.3,
           }}
         >
-          Money Nest · v0.1.0
+          Money Nest · v{APP_VERSION}
         </Text>
       </ScrollView>
 
@@ -544,3 +545,7 @@ function Chevron({ dark }: { dark: boolean }) {
   );
 }
 
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

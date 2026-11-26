@@ -3,11 +3,20 @@
 // GET    → fetch one holding
 // PUT    → edit non-financial metadata (name, symbol, notes, FD fields)
 // DELETE → remove the holding row entirely (does NOT touch the linked
-//          transactions or account balances — those stay as historical record)
+//          transactions or account balances — those stay as historical record;
+//          once the holding is gone they also become editable, see
+//          transactions/[id] assertNotHoldingLinked)
 import { connectToDatabase } from "@/lib/mongodb";
 import Holding from "@/models/Holding";
 import { updateHoldingSchema } from "@/validations/holding";
+import { isObjectId } from "@/validations/common";
 import { getUserId } from "@/lib/mobileAuth";
+
+const notFound = () =>
+  Response.json(
+    { message: "Holding not found", type: "error", success: false },
+    { status: 404 },
+  );
 
 export async function GET(
   req: Request,
@@ -22,6 +31,7 @@ export async function GET(
   }
 
   const { id } = await params;
+  if (!isObjectId(id)) return notFound();
   try {
     await connectToDatabase();
     // Don't populate `accountId` — clients (mobile detail screen, web)
@@ -64,7 +74,16 @@ export async function PUT(
   }
 
   const { id } = await params;
-  const body = await req.json();
+  if (!isObjectId(id)) return notFound();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
   const parsed = updateHoldingSchema.safeParse(body);
   if (!parsed.success) {
     return Response.json(
@@ -125,6 +144,7 @@ export async function DELETE(
   }
 
   const { id } = await params;
+  if (!isObjectId(id)) return notFound();
   try {
     await connectToDatabase();
     const deleted = await Holding.findOneAndDelete({ _id: id, userId });

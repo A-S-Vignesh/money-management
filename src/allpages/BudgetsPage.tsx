@@ -137,10 +137,11 @@ export default function BudgetsPage() {
 
   const totalAllocated = budgets.reduce((sum, b) => sum + b.allocated, 0);
 
-  const budgetCategories = budgets.map((b) => b.category);
-  const totalSpent = transactions
-    .filter((txn) => budgetCategories.includes(txn.category as CategoryName))
-    .reduce((sum, txn) => sum + txn.amount, 0);
+  // Sum the per-budget `spent` the API already computes (expense-only, scoped
+  // to each budget's own [startDate, endDate] window). The previous approach
+  // summed raw transactions filtered by category alone — counting income and
+  // out-of-period rows as spend, which overstated utilisation.
+  const totalSpent = budgets.reduce((sum, b) => sum + (b.spent ?? 0), 0);
 
   const remaining = totalAllocated - totalSpent;
   const utilization =
@@ -505,7 +506,7 @@ export default function BudgetsPage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {sortedBudgets.map((budget) => {
                   const startDate = budget.startDate
                     ? new Date(budget.startDate)
@@ -846,7 +847,7 @@ export default function BudgetsPage() {
 
       {/* Budget Tips */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6 mt-6 md:mt-0">
-        <div className="bg-blue-50 dark:bg-blue-950/30 p-4 md:p-5 rounded-xl border border-blue-100">
+        <div className="bg-blue-50 dark:bg-blue-950/30 p-4 md:p-5 rounded-xl border border-blue-100 dark:border-blue-900/50">
           <div className="flex items-start mb-3">
             <div className="bg-blue-100 dark:bg-blue-900/40 p-2 rounded-lg mr-3">
               <TrendingUp className="text-blue-600 dark:text-blue-300" size={20} />
@@ -859,7 +860,7 @@ export default function BudgetsPage() {
           </p>
         </div>
 
-        <div className="bg-green-50 dark:bg-green-950/30 p-5 rounded-xl border border-green-100">
+        <div className="bg-green-50 dark:bg-green-950/30 p-5 rounded-xl border border-green-100 dark:border-green-900/50">
           <div className="flex items-start mb-3">
             <div className="bg-green-100 dark:bg-green-900/40 p-2 rounded-lg mr-3">
               <DollarSign className="text-green-600 dark:text-green-300" size={20} />
@@ -921,7 +922,7 @@ export default function BudgetsPage() {
                     defaultValue={editBudget?.name || ""}
                     className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                       formErrors.name
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                     placeholder="e.g. Groceries, Rent"
@@ -943,7 +944,7 @@ export default function BudgetsPage() {
                       defaultValue={editBudget?.category || ""}
                       className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors ${
                         formErrors.category
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -973,7 +974,7 @@ export default function BudgetsPage() {
                       defaultValue={editBudget?.period || "Monthly"}
                       className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors ${
                         formErrors.period
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >
@@ -1000,7 +1001,7 @@ export default function BudgetsPage() {
                       defaultValue={editBudget?.allocated || ""}
                       className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                         formErrors.allocated
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                       placeholder="0"

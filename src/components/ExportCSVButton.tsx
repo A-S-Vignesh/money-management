@@ -1,32 +1,38 @@
 "use client";
 
-type RowData = Record<string, string | number | boolean | null | undefined>;
+// One CSV cell. Strings are always quoted. A leading = + - @ (or tab/CR)
+// is prefixed with ' so spreadsheet apps don't evaluate the cell as a
+// formula — exported descriptions can come from imported bank statements
+// (CSV/formula injection). Objects (e.g. populated refs) are JSON-encoded
+// instead of printing "[object Object]".
+function csvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  let s = typeof value === "string" ? value : JSON.stringify(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
 
 export default function ExportCSVButton({
   data = [],
   filename = "data.csv",
   label = "Export CSV",
 }: {
-  data?: any[];
+  // Rows are plain records (Mongo docs serialised to JSON).
+  data?: object[];
   filename?: string;
   label?: string;
 }) {
   const handleExport = () => {
     if (!data || data.length === 0) return;
 
-    const headers = Object.keys(data[0]).filter((key) => key !== "_id");
+    const rows = data as Record<string, unknown>[];
+    const headers = Object.keys(rows[0]).filter((key) => key !== "_id");
 
     const csvRows = [
       headers.join(","), // Header row
-      ...data.map((row) =>
-        headers
-          .map((field) => {
-            const value = row[field];
-            return typeof value === "string"
-              ? `"${value.replace(/"/g, '""')}"`
-              : value ?? ""; // fallback for null/undefined
-          })
-          .join(",")
+      ...rows.map((row) =>
+        headers.map((field) => csvCell(row[field])).join(",")
       ),
     ];
 

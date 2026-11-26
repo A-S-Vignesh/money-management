@@ -1,8 +1,7 @@
 "use client";
 
-import { signIn, useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { signIn } from "next-auth/react";
+import { useState } from "react";
 import {
   DollarSign,
   PieChart,
@@ -28,7 +27,11 @@ export default function Login() {
     }
   };
 
-  if (status === "loading" || isLoading) {
+  // The server page already redirects signed-in users, so only the
+  // in-flight Google sign-in needs a loading state. (A bare `status` here
+  // used to resolve to the DOM's `window.status` in the browser but threw
+  // a ReferenceError during SSR, turning /login into a 500.)
+  if (isLoading) {
     return (
       <div className="fixed inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-indigo-50 to-white dark:from-gray-900 dark:to-gray-950 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="text-center">

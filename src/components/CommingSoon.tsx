@@ -29,10 +29,6 @@ export default function ComingSoonPage() {
   const [isLive, setIsLive] = useState(false); // 👈 track if launch date passed
 
   useEffect(() => {
-    // setInterval returns `number` in browsers; using ReturnType keeps this
-    // portable across DOM (number) and Node (Timeout) lib targets.
-    let interval: ReturnType<typeof setInterval>;
-
     const updateCountdown = () => {
       const now = new Date();
       const diff = FIXED_LAUNCH_DATE.getTime() - now.getTime();
@@ -61,8 +57,10 @@ export default function ComingSoonPage() {
       setSeconds(seconds);
     };
 
+    // Start the ticker before the first synchronous run so that, if the
+    // launch date has already passed, updateCountdown() can clear it.
+    const interval = setInterval(updateCountdown, 1000);
     updateCountdown();
-    interval = setInterval(updateCountdown, 1000);
 
     const generateBubbles = () => {
       const newBubbleStyles = [];

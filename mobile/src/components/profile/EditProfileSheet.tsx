@@ -228,7 +228,7 @@ export function EditProfileSheet({ visible, onClose, profile }: Props) {
           fontStyle: "italic",
         }}
       >
-        Email is tied to your Google account and can't be changed here.
+        Email is tied to your Google account and can&apos;t be changed here.
       </Text>
 
       {/* Phone */}

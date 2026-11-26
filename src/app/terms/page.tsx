@@ -1,3 +1,12 @@
+import { pageMetadata } from "../siteConfig";
+
+export const metadata = pageMetadata({
+  title: "Terms & Conditions",
+  description:
+    "The terms that govern your use of the Money Nest personal finance app.",
+  path: "/terms",
+});
+
 export default function TermsPage() {
   return (
     <main className="max-w-4xl mx-auto px-6 py-12 text-gray-800 dark:text-gray-200">

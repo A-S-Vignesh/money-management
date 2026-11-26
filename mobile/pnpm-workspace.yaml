@@ -1,0 +1,9 @@
+# pnpm settings for the standalone mobile project (no workspace packages).
+allowBuilds:
+  # sentry-cli's postinstall only downloads the source-map upload binary. The
+  # app doesn't use the Sentry config/Metro plugin yet, so skip the download.
+  # Flip to true when enabling source-map upload (see src/lib/sentry.ts).
+  '@sentry/cli': false
+  # eslint's import resolver ships prebuilt bindings as optional deps; the
+  # postinstall is only a fallback fetcher.
+  unrs-resolver: false

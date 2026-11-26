@@ -1,38 +1,45 @@
-
-
+// app/api/notifications/[id]/route.ts
+//
+// PATCH  → mark one notification as read.
+// DELETE → delete one notification.
+// Both scoped to the caller; a malformed id is a 404 (not a CastError 500).
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import Notification from "@/models/Notification";
 import { getUserId } from "@/lib/mobileAuth";
+
+const unauthorized = () =>
+  Response.json(
+    { message: "Unauthorized", type: "error", success: false },
+    { status: 401 },
+  );
+
+const notFound = () =>
+  Response.json(
+    { message: "Notification not found", type: "error", success: false },
+    { status: 404 },
+  );
 
 // PATCH: Mark single notification as read
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
-  const { id } = await params;
-  await connectToDatabase();
-
   try {
+    const userId = await getUserId(req);
+    if (!userId) return unauthorized();
+
+    const { id } = await params;
+    if (!mongoose.isValidObjectId(id)) return notFound();
+
+    await connectToDatabase();
     const notification = await Notification.findOneAndUpdate(
-      { _id: id, userId: userId },
+      { _id: id, userId },
       { isRead: true },
       { new: true },
-    );
+    ).lean();
 
-    if (!notification) {
-      return Response.json(
-        { message: "Notification not found", type: "error", success: false },
-        { status: 404 },
-      );
-    }
+    if (!notification) return notFound();
 
     return Response.json({
       message: "Notification marked as read",
@@ -58,29 +65,20 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
-  const { id } = await params;
-  await connectToDatabase();
-
   try {
+    const userId = await getUserId(req);
+    if (!userId) return unauthorized();
+
+    const { id } = await params;
+    if (!mongoose.isValidObjectId(id)) return notFound();
+
+    await connectToDatabase();
     const notification = await Notification.findOneAndDelete({
       _id: id,
-      userId: userId,
-    });
+      userId,
+    }).lean();
 
-    if (!notification) {
-      return Response.json(
-        { message: "Notification not found", type: "error", success: false },
-        { status: 404 },
-      );
-    }
+    if (!notification) return notFound();
 
     return Response.json({
       message: "Notification deleted",

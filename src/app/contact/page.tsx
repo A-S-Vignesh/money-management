@@ -8,6 +8,14 @@ import {
   Send,
   HeadphonesIcon,
 } from "lucide-react";
+import { pageMetadata } from "../siteConfig";
+
+export const metadata = pageMetadata({
+  title: "Contact",
+  description:
+    "Get in touch with the Money Nest team for support, feedback, or partnership questions.",
+  path: "/contact",
+});
 
 export default function ContactPage() {
   return (

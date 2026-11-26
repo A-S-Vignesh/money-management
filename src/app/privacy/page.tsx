@@ -1,3 +1,12 @@
+import { pageMetadata } from "../siteConfig";
+
+export const metadata = pageMetadata({
+  title: "Privacy Policy",
+  description:
+    "What data Money Nest collects, how it is protected, and your rights to export or delete it.",
+  path: "/privacy",
+});
+
 export default function PrivacyPage() {
   return (
     <main className="max-w-4xl mx-auto px-6 py-12 text-gray-800 dark:text-gray-200">

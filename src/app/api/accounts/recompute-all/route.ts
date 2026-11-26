@@ -8,45 +8,62 @@
 //      to recompute every account for every user. Run nightly to catch any drift.
 //
 // Set CRON_SECRET in .env to enable the cron path.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { connectToDatabase } from "@/lib/mongodb";
 import Account from "@/models/Account";
 import {
   recomputeAccountBalance,
   recomputeAllBalancesForUser,
-  type RecomputeResult,
 } from "@/lib/recomputeBalance";
 import { getUserId } from "@/lib/mobileAuth";
 
+// Uses node:crypto — Node.js runtime, not Edge.
+export const runtime = "nodejs";
+
+// Constant-time bearer check. Both sides are hashed first so the buffers are
+// always equal-length (timingSafeEqual throws otherwise) and the comparison
+// time leaks neither the secret's contents nor its length — a plain `===`
+// short-circuits on the first differing byte.
+function isCronRequest(authHeader: string | null): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || !authHeader) return false;
+  const digest = (s: string) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(authHeader), digest(`Bearer ${secret}`));
+}
+
 export async function POST(req: Request) {
   try {
-    await connectToDatabase();
-
     // ── Path A: cron-secret bearer for system-wide sweep ──
-    const authHeader = req.headers.get("authorization");
-    const cronSecret = process.env.CRON_SECRET;
-    if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    if (isCronRequest(req.headers.get("authorization"))) {
+      await connectToDatabase();
       const allAccounts = await Account.find({}).select("_id").lean();
-      const results: RecomputeResult[] = [];
+      let total = 0;
+      let drifted = 0;
+      let failed = 0;
       for (const acc of allAccounts) {
         try {
-          results.push(await recomputeAccountBalance(acc._id));
+          const r = await recomputeAccountBalance(acc._id);
+          total++;
+          if (r.updated) drifted++;
         } catch (err) {
+          failed++;
           console.error(`Cron recompute failed for ${acc._id}`, err);
         }
       }
 
-      const drifted = results.filter((r) => r.updated);
+      // Counts only — this response used to carry every user's per-account
+      // balances, which a cron log or proxy has no business storing.
       return Response.json({
-        message: `Recomputed ${results.length} accounts; ${drifted.length} drifted`,
+        message: `Recomputed ${total} accounts; ${drifted} drifted${failed ? `; ${failed} failed` : ""}`,
         type: "success",
         success: true,
         scope: "all-users",
-        data: { total: results.length, drifted: drifted.length, results },
+        data: { total, drifted, failed },
       });
     }
 
     // ── Path B: logged-in user, only their accounts ──
-  const userId = await getUserId(req);
+    const userId = await getUserId(req);
     if (!userId) {
       return Response.json(
         { message: "Unauthorized", type: "error", success: false },
@@ -54,6 +71,7 @@ export async function POST(req: Request) {
       );
     }
 
+    await connectToDatabase();
     const results = await recomputeAllBalancesForUser(userId);
     const drifted = results.filter((r) => r.updated);
 

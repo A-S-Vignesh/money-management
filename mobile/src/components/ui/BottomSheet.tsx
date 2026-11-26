@@ -27,6 +27,7 @@ import Animated, {
   Easing,
 } from "react-native-reanimated";
 import { Tokens } from "@/lib/design";
+import { useSecurity } from "@/lib/security";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
 
 interface Props {
@@ -68,6 +69,13 @@ export function BottomSheet({
   // the user actually sees the slide instead of a hard cut.
   const [mounted, setMounted] = useState(false);
   const finishClose = () => setMounted(false);
+
+  // App lock: a <Modal> is its own native window, drawn ABOVE the root view
+  // where LockScreen lives — so while locked we must take the sheet off
+  // screen or it stays visible and usable over the lock. Only the native
+  // window is dismissed; the caller owns the form state, so the sheet
+  // reappears exactly as it was after unlock.
+  const appLocked = useSecurity((s) => s.locked);
 
   useEffect(() => {
     if (visible) {
@@ -183,7 +191,7 @@ export function BottomSheet({
 
   return (
     <Modal
-      visible={mounted}
+      visible={mounted && !appLocked}
       transparent
       animationType="none"
       onRequestClose={onClose}

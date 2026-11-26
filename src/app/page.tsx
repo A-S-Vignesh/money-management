@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import {
   DollarSign,
@@ -20,6 +21,11 @@ import {
   ChevronRight,
   PiggyBank,
 } from "lucide-react";
+
+// Home keeps the root layout's default title; just pin the canonical URL.
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
 
 export default function Landing() {
    const features = [

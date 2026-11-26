@@ -16,6 +16,14 @@ import dayjs from "dayjs";
 
 import { Tokens } from "@/lib/design";
 import { hapticMedium } from "@/lib/haptics";
+import { createTransactionSchema, updateTransactionSchema } from "@/_shared";
+import { moneyAmount } from "@/_shared/validations/money";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -27,6 +35,7 @@ import {
   type TransactionDoc,
 } from "@/hooks/useTransactions";
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 
 import { AccountPicker } from "./AccountPicker";
 import { AmountDisplay } from "./AmountDisplay";
@@ -78,10 +87,16 @@ export function AddTransactionSheet({
       : dayjs().format("YYYY-MM-DD"),
   );
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (...fields: string[]) =>
+    setErrors((p) =>
+      fields.some((f) => p[f]) ? { ...p, ...Object.fromEntries(fields.map((f) => [f, undefined])) } : p,
+    );
 
   // Reset form when sheet opens fresh (no editing) so previous values don't bleed.
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     if (editing) return; // keep editing state
     setType(initialType ?? "expense");
     setAmount("");
@@ -121,53 +136,59 @@ export function AddTransactionSheet({
   );
 
   // ── Submit ──────────────────────────────────────────────────────
-  const canSubmit =
-    !!amount &&
-    Number(amount) > 0 &&
-    description.trim().length >= 2 &&
-    (type === "transfer"
-      ? !!fromAccountId && !!toAccountId && fromAccountId !== toAccountId
-      : type === "income"
-        ? !!toAccountId && !!category
-        : !!fromAccountId && !!category);
-
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const numericAmount = parseNumberInput(amount);
+    const baseBody = {
+      amount: numericAmount,
+      date,
+      description: description.trim(),
+    };
+    let body: Record<string, unknown>;
+    if (type === "transfer") {
+      body = {
+        ...baseBody,
+        type: "transfer",
+        fromAccountId,
+        toAccountId,
+        category: "Transfer",
+      };
+    } else if (type === "income") {
+      body = {
+        ...baseBody,
+        type: "income",
+        toAccountId,
+        category,
+      };
+    } else {
+      body = {
+        ...baseBody,
+        type: "expense",
+        fromAccountId,
+        category,
+      };
+    }
+    // Shared create/update schema + the server money rule (≤ 2 decimals).
+    const check = validateForm(
+      editing ? updateTransactionSchema : createTransactionSchema,
+      body,
+      { amount: { schema: moneyAmount("Amount"), value: numericAmount } },
+    );
+    const errs: FieldErrors = check.ok ? {} : { ...check.errors };
+    if (type === "transfer" && fromAccountId && fromAccountId === toAccountId) {
+      errs.toAccountId ??= "Pick two different accounts";
+    }
+    if (Object.values(errs).some(Boolean)) {
+      setErrors(errs);
+      return;
+    }
+    setErrors({});
     // Fire a medium-impact haptic on tap so the user gets feedback
     // immediately, before the network request resolves. Success/error
     // haptics are fired separately by the toast pipeline.
     hapticMedium();
     setSubmitting(true);
     try {
-      const baseBody = {
-        amount: Number(amount),
-        date,
-        description: description.trim(),
-      };
-      let body: Record<string, unknown>;
-      if (type === "transfer") {
-        body = {
-          ...baseBody,
-          type: "transfer",
-          fromAccountId,
-          toAccountId,
-          category: "Transfer",
-        };
-      } else if (type === "income") {
-        body = {
-          ...baseBody,
-          type: "income",
-          toAccountId,
-          category,
-        };
-      } else {
-        body = {
-          ...baseBody,
-          type: "expense",
-          fromAccountId,
-          category,
-        };
-      }
       if (editing) {
         // PUT only takes the editable fields — we send everything (server
         // ignores type changes on edit, but keeps the rest in sync).
@@ -178,11 +199,15 @@ export function AddTransactionSheet({
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(
-        editing ? "Couldn't update transaction" : "Couldn't save transaction",
-        firstField ?? e.message ?? "Try again.",
-      );
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert(
+          editing ? "Couldn't update transaction" : "Couldn't save transaction",
+          e.message ?? "Try again.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -197,13 +222,25 @@ export function AddTransactionSheet({
 
       <TypeSegment
         value={type}
-        onChange={setType}
+        onChange={(t) => {
+          setType(t);
+          setErrors({});
+        }}
         disabled={!!editing}
       />
 
       <AmountDisplay amount={amount} />
+      <View style={{ alignItems: "center" }}>
+        <FieldError message={errors.amount} spacing={10} />
+      </View>
       <View style={{ marginBottom: 18 }}>
-        <Keypad value={amount} onChange={setAmount} />
+        <Keypad
+          value={amount}
+          onChange={(v) => {
+            setAmount(v);
+            clearError("amount");
+          }}
+        />
       </View>
 
       {/* Description */}
@@ -211,7 +248,10 @@ export function AddTransactionSheet({
         placeholder="What was it for?"
         placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
         value={description}
-        onChangeText={setDescription}
+        onChangeText={(v) => {
+          setDescription(v);
+          clearError("description");
+        }}
         style={{
           height: 44,
           paddingHorizontal: 14,
@@ -221,18 +261,24 @@ export function AddTransactionSheet({
           borderColor: dark ? Tokens.borderDark : Tokens.border,
           color: dark ? Tokens.textDarkPrimary : Tokens.text,
           fontSize: 14,
-          marginBottom: 14,
+          marginBottom: errors.description ? 8 : 14,
         }}
       />
+      <FieldError message={errors.description} />
 
       {/* Category (hidden for transfer) */}
       {type !== "transfer" ? (
         <View style={{ marginBottom: 16 }}>
           <CategoryPicker
             value={category}
-            onChange={setCategory}
+            onChange={(c) => {
+              setCategory(c);
+              clearError("category");
+            }}
             categories={categories}
           />
+          <View style={{ height: errors.category ? 8 : 0 }} />
+          <FieldError message={errors.category} spacing={0} />
         </View>
       ) : null}
 
@@ -277,26 +323,39 @@ export function AddTransactionSheet({
           <AccountPicker
             label="From"
             value={fromAccountId}
-            onChange={setFromAccountId}
+            onChange={(id) => {
+              setFromAccountId(id);
+              clearError("fromAccountId", "toAccountId");
+            }}
             accounts={accounts}
             excludeId={toAccountId}
           />
           <AccountPicker
             label="To"
             value={toAccountId}
-            onChange={setToAccountId}
+            onChange={(id) => {
+              setToAccountId(id);
+              clearError("fromAccountId", "toAccountId");
+            }}
             accounts={accounts}
             excludeId={fromAccountId}
           />
+          <FieldError message={errors.fromAccountId ?? errors.toAccountId} spacing={0} />
         </View>
       ) : (
         <View style={{ marginBottom: 16 }}>
           <AccountPicker
             label={type === "income" ? "Deposit to" : "Paid from"}
             value={type === "income" ? toAccountId : fromAccountId}
-            onChange={type === "income" ? setToAccountId : setFromAccountId}
+            onChange={(id) => {
+              if (type === "income") setToAccountId(id);
+              else setFromAccountId(id);
+              clearError("fromAccountId", "toAccountId");
+            }}
             accounts={accounts}
           />
+          <View style={{ height: errors.fromAccountId || errors.toAccountId ? 8 : 0 }} />
+          <FieldError message={errors.fromAccountId ?? errors.toAccountId} spacing={0} />
         </View>
       )}
 
@@ -304,13 +363,14 @@ export function AddTransactionSheet({
       <View style={{ marginBottom: 18 }}>
         <DateStrip value={date} onChange={setDate} />
       </View>
+      <FieldError message={errors.date ?? errors.type ?? errors._form} />
 
       {/* Save — flat style only. NativeWind's Pressable wrapper drops
           function-style props (the entire button shape vanished and just
           left bare text). Use android_ripple for press feedback instead. */}
       <Pressable
         onPress={submit}
-        disabled={!canSubmit || submitting}
+        disabled={submitting}
         android_ripple={{ color: "rgba(255,255,255,0.18)" }}
         style={{
           height: 52,
@@ -320,7 +380,7 @@ export function AddTransactionSheet({
           justifyContent: "center",
           flexDirection: "row",
           gap: 8,
-          opacity: !canSubmit || submitting ? 0.5 : 1,
+          opacity: submitting ? 0.5 : 1,
           shadowColor: Tokens.brand,
           shadowOpacity: 0.4,
           shadowRadius: 14,

@@ -91,9 +91,26 @@ function pctDelta(current: number, previous: number): number | null {
   return Number((((current - previous) / previous) * 100).toFixed(1));
 }
 
+// Strict YYYY-MM-DD. `new Date()` alone accepts many other shapes ("1e12",
+// "March 5", full timestamps) that make the window ambiguous.
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Bound the window so one request can't aggregate decades of history
+// bucketed by month (cheap) — or worse, by day via a crafted range.
+const MAX_RANGE_DAYS = 366 * 10;
+
 export async function GET(req: Request) {
   // Accepts NextAuth session cookies (web) and Bearer JWT (mobile).
-  const userId = await getUserId(req);
+  // Inside a try: getUserId can throw on a DB error → JSON 500.
+  let userId: string | null;
+  try {
+    userId = await getUserId(req);
+  } catch (error) {
+    console.error("GET /api/reports auth error:", error);
+    return Response.json(
+      { message: "Failed to generate report", type: "error", success: false },
+      { status: 500 },
+    );
+  }
   if (!userId) {
     return Response.json(
       { message: "Unauthorized", type: "error", success: false },
@@ -120,6 +137,8 @@ export async function GET(req: Request) {
   const startDate = new Date(startDateRaw);
   const endDateInclusive = new Date(endDateRaw);
   if (
+    !DATE_RE.test(startDateRaw) ||
+    !DATE_RE.test(endDateRaw) ||
     Number.isNaN(startDate.getTime()) ||
     Number.isNaN(endDateInclusive.getTime())
   ) {
@@ -131,6 +150,15 @@ export async function GET(req: Request) {
   if (startDate > endDateInclusive) {
     return Response.json(
       { message: "startDate must be ≤ endDate", type: "error", success: false },
+      { status: 400 },
+    );
+  }
+  if (
+    (endDateInclusive.getTime() - startDate.getTime()) / 86_400_000 >
+    MAX_RANGE_DAYS
+  ) {
+    return Response.json(
+      { message: "Date range is too large", type: "error", success: false },
       { status: 400 },
     );
   }

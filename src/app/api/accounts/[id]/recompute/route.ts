@@ -5,7 +5,9 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import Account from "@/models/Account";
 import { recomputeAccountBalance } from "@/lib/recomputeBalance";
+import { isObjectId } from "@/validations/common";
 import { getUserId } from "@/lib/mobileAuth";
+import { userMoneyFormatter } from "@/lib/moneyFormat";
 
 export async function POST(
   req: Request,
@@ -21,24 +23,30 @@ export async function POST(
   }
 
   const { id } = await params;
+  const notFound = () =>
+    Response.json(
+      { message: "Account not found", type: "error", success: false },
+      { status: 404 },
+    );
+  if (!isObjectId(id)) return notFound();
 
   try {
     await connectToDatabase();
 
     // Authorize: user can only recompute their own accounts.
-    const account = await Account.findOne({ _id: id, userId });
+    const account = await Account.exists({ _id: id, userId });
     if (!account) {
-      return Response.json(
-        { message: "Account not found", type: "error", success: false },
-        { status: 404 },
-      );
+      return notFound();
     }
 
-    const result = await recomputeAccountBalance(id);
+    // userId-scoped again inside (derivation counts only this owner's rows,
+    // matching the owner-scoped increments the write routes apply).
+    const result = await recomputeAccountBalance(id, { userId });
 
+    const money = await userMoneyFormatter(userId);
     return Response.json({
       message: result.updated
-        ? `Balance corrected by ${result.drift >= 0 ? "+" : ""}${result.drift}`
+        ? `Balance corrected by ${result.drift >= 0 ? "+" : "−"}${money(Math.abs(result.drift))}`
         : "Balance is already correct",
       type: "success",
       success: true,

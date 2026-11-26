@@ -7,6 +7,8 @@ interface UseNotificationsParams {
   read?: string;
 }
 
+const POLL_INTERVAL_MS = 60 * 1000;
+
 export function useNotifications(params: UseNotificationsParams = {}) {
   const { page = 1, limit = 10, type, read } = params;
 
@@ -23,7 +25,15 @@ export function useNotifications(params: UseNotificationsParams = {}) {
       if (!res.ok) throw new Error("Failed to fetch notifications");
       return res.json();
     },
-    staleTime: 30 * 1000, // 30 seconds
-    refetchInterval: 30 * 1000, // Poll every 30s for real-time badge and synced list
+    staleTime: POLL_INTERVAL_MS,
+    // Poll once a minute for the badge + list, but only while the tab is
+    // visible: a backgrounded dashboard left open all day shouldn't hit the
+    // API (and the rate limiter) 1,440 times. Coming back to the tab
+    // triggers refetchOnWindowFocus, so the badge is fresh immediately.
+    refetchInterval: () =>
+      typeof document === "undefined" || document.visibilityState === "visible"
+        ? POLL_INTERVAL_MS
+        : false,
+    refetchIntervalInBackground: false,
   });
 }

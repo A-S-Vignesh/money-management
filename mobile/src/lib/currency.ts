@@ -18,19 +18,21 @@ export interface CurrencyInfo {
   compactK: string;
   compactM: string;
   compactThreshold: number; // Use Lakh (100k) vs Million (1M)
+  /** Standard minor-unit digits for the currency (2 for cents, 0 for JPY). */
+  decimals: number;
 }
 
 export const CURRENCIES: CurrencyInfo[] = [
-  { code: "INR", symbol: "₹", name: "Indian Rupee", flag: "🇮🇳", locale: "en-IN", compactK: "k", compactM: "L", compactThreshold: 100_000 },
-  { code: "USD", symbol: "$", name: "US Dollar", flag: "🇺🇸", locale: "en-US", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "EUR", symbol: "€", name: "Euro", flag: "🇪🇺", locale: "de-DE", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "GBP", symbol: "£", name: "British Pound", flag: "🇬🇧", locale: "en-GB", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "JPY", symbol: "¥", name: "Japanese Yen", flag: "🇯🇵", locale: "ja-JP", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "AUD", symbol: "A$", name: "Australian Dollar", flag: "🇦🇺", locale: "en-AU", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "CAD", symbol: "C$", name: "Canadian Dollar", flag: "🇨🇦", locale: "en-CA", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "SGD", symbol: "S$", name: "Singapore Dollar", flag: "🇸🇬", locale: "en-SG", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "AED", symbol: "د.إ", name: "UAE Dirham", flag: "🇦🇪", locale: "ar-AE", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
-  { code: "CHF", symbol: "CHF", name: "Swiss Franc", flag: "🇨🇭", locale: "de-CH", compactK: "K", compactM: "M", compactThreshold: 1_000_000 },
+  { code: "INR", symbol: "₹", name: "Indian Rupee", flag: "🇮🇳", locale: "en-IN", compactK: "k", compactM: "L", compactThreshold: 100_000, decimals: 2 },
+  { code: "USD", symbol: "$", name: "US Dollar", flag: "🇺🇸", locale: "en-US", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "EUR", symbol: "€", name: "Euro", flag: "🇪🇺", locale: "de-DE", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "GBP", symbol: "£", name: "British Pound", flag: "🇬🇧", locale: "en-GB", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "JPY", symbol: "¥", name: "Japanese Yen", flag: "🇯🇵", locale: "ja-JP", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 0 },
+  { code: "AUD", symbol: "A$", name: "Australian Dollar", flag: "🇦🇺", locale: "en-AU", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "CAD", symbol: "C$", name: "Canadian Dollar", flag: "🇨🇦", locale: "en-CA", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "SGD", symbol: "S$", name: "Singapore Dollar", flag: "🇸🇬", locale: "en-SG", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "AED", symbol: "د.إ", name: "UAE Dirham", flag: "🇦🇪", locale: "ar-AE", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
+  { code: "CHF", symbol: "CHF", name: "Swiss Franc", flag: "🇨🇭", locale: "de-CH", compactK: "K", compactM: "M", compactThreshold: 1_000_000, decimals: 2 },
 ];
 
 interface CurrencyState {

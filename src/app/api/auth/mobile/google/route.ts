@@ -2,20 +2,22 @@
 //
 // Mobile sign-in: trade a Google ID token (from native Google Sign-In SDK)
 // for a Money Nest JWT that the mobile app stores in SecureStore and sends
-// as `Authorization: Bearer <token>` on every subsequent request.
+// as `Authorization: Bearer <token>` on every subsequent request. The ID
+// token is minted for our client id and delivered in-process by the SDK, so
+// no deep link (and no PKCE) is involved on this path.
 //
-// User provisioning mirrors authOptions.signIn so first-time mobile users
-// get the same Deleted Account + Main Wallet bootstrap as web users.
+// User provisioning is shared with the web and the OAuth relay, so first-time
+// mobile users get the same Deleted Account + Main Wallet bootstrap.
 
-import { connectToDatabase } from "@/lib/mongodb";
-import User from "@/models/User";
-import Account from "@/models/Account";
-import { signMobileJwt, verifyGoogleIdToken } from "@/lib/mobileAuth";
+import { createMobileSession, verifyGoogleIdToken } from "@/lib/mobileAuth";
+import { findOrCreateGoogleUser } from "@/lib/provisionUser";
 import { z } from "zod";
 
 const bodySchema = z.object({
-  idToken: z.string().min(10, "idToken is required"),
+  idToken: z.string().min(10, "idToken is required").max(4096),
 });
+
+const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function POST(req: Request) {
   let parsed;
@@ -40,72 +42,59 @@ export async function POST(req: Request) {
     );
   }
 
-  const profile = await verifyGoogleIdToken(parsed.data.idToken);
-  if (!profile) {
+  try {
+    const profile = await verifyGoogleIdToken(parsed.data.idToken);
+    if (!profile) {
+      return Response.json(
+        {
+          success: false,
+          type: "error",
+          message: "Could not verify Google ID token",
+        },
+        { status: 401 },
+      );
+    }
+
+    const user = await findOrCreateGoogleUser({
+      sub: profile.sub,
+      email: profile.email,
+      name: profile.name,
+      picture: profile.picture,
+    });
+    if (!user) {
+      return Response.json(
+        {
+          success: false,
+          type: "error",
+          message: "This email is linked to a different Google account.",
+        },
+        { status: 403 },
+      );
+    }
+
+    const token = await createMobileSession(user, req.headers.get("user-agent"));
+
     return Response.json(
       {
-        success: false,
-        type: "error",
-        message: "Could not verify Google ID token",
+        success: true,
+        type: "success",
+        data: {
+          token,
+          user: {
+            _id: user._id.toString(),
+            email: user.email,
+            name: user.name,
+            image: user.image,
+          },
+        },
       },
-      { status: 401 },
+      { headers: NO_STORE },
+    );
+  } catch (err) {
+    console.error("[mobile/google] sign-in failed", (err as Error)?.name);
+    return Response.json(
+      { success: false, type: "error", message: "Sign-in failed. Please try again." },
+      { status: 500 },
     );
   }
-
-  await connectToDatabase();
-
-  let user = await User.findOne({ email: profile.email });
-
-  if (!user) {
-    user = await User.create({
-      name: profile.name || profile.email.split("@")[0],
-      email: profile.email,
-      image: profile.picture,
-      googleId: profile.sub,
-      currency: "INR",
-      lang: "en",
-      notifications: true,
-      twoFactorAuth: false,
-    });
-
-    // Bootstrap accounts — same as NextAuth's signIn callback for web.
-    await Account.create({
-      userId: user._id,
-      name: "Deleted Account",
-      balance: 0,
-      type: "system",
-      isSystem: true,
-    });
-    await Account.create({
-      userId: user._id,
-      name: "Main Wallet",
-      balance: 0,
-      type: "cash",
-      isSystem: false,
-    });
-  } else if (!user.googleId) {
-    // Existing email-only user signing in via mobile for the first time —
-    // backfill googleId so future verifications match.
-    user.googleId = profile.sub;
-    await user.save();
-  }
-
-  const token = signMobileJwt({
-    sub: user._id.toString(),
-    email: user.email,
-  });
-
-  return Response.json({
-    success: true,
-    type: "success",
-    data: {
-      token,
-      user: {
-        _id: user._id.toString(),
-        email: user.email,
-        name: user.name,
-        image: user.image,
-      },
-    },
-  });
 }

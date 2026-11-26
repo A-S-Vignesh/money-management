@@ -1,3 +1,12 @@
+import { pageMetadata } from "../siteConfig";
+
+export const metadata = pageMetadata({
+  title: "Cookie Policy",
+  description:
+    "How Money Nest uses cookies and similar technologies, and the choices you have.",
+  path: "/cookies",
+});
+
 export default function CookiesPage() {
   return (
     <main className="max-w-4xl mx-auto px-6 py-12 text-gray-800 dark:text-gray-200">

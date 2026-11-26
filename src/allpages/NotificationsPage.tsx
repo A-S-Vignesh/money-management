@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import {
   Bell,
   CheckCheck,
@@ -13,6 +12,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { useNotifications } from "@/hooks/notifications/useNotifications";
 import { useMarkAsRead } from "@/hooks/notifications/useMarkAsRead";
@@ -75,7 +76,7 @@ export default function NotificationsPage() {
   const [page, setPage] = useState(1);
   const [typeFilter, setTypeFilter] = useState("all");
 
-  const { data, isLoading } = useNotifications({
+  const { data, isLoading, isError, isFetching, refetch } = useNotifications({
     page,
     limit: 15,
     type: typeFilter,
@@ -96,13 +97,15 @@ export default function NotificationsPage() {
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">Notifications</h1>
           <p className="text-xs md:text-sm text-gray-600 dark:text-gray-400 mt-1">
-            {unreadCount > 0
+            {isError && !data
+              ? "Couldn't load your notifications."
+              : unreadCount > 0
               ? `${unreadCount} unread notification${unreadCount > 1 ? "s" : ""}`
               : "All caught up! No unread notifications."}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          {unreadCount > 0 && (
+          {!isError && unreadCount > 0 && (
             <button
               onClick={() => markAllAsRead.mutate()}
               disabled={markAllAsRead.isPending}
@@ -159,6 +162,37 @@ export default function NotificationsPage() {
       {/* Notification List */}
       {isLoading ? (
         <NotificationSkeleton />
+      ) : isError && !data ? (
+        // Without this branch a failed fetch fell through to the empty state
+        // and told the user "No notifications yet" — misleading for alerts
+        // about overspending. (If a background refetch fails but we still
+        // have data, keep showing the last good list instead.)
+        <div
+          role="alert"
+          className="bg-white dark:bg-gray-900 rounded-xl border border-red-100 dark:border-red-900/50 p-8 md:p-12 text-center"
+        >
+          <div className="w-12 h-12 md:w-16 md:h-16 mx-auto bg-red-50 dark:bg-red-950/40 rounded-full flex items-center justify-center mb-3 md:mb-4">
+            <AlertCircle size={24} className="text-red-500 dark:text-red-400 md:w-7 md:h-7" />
+          </div>
+          <h3 className="text-base md:text-lg font-medium text-gray-900 dark:text-gray-100 mb-1">
+            Couldn't load notifications
+          </h3>
+          <p className="text-xs md:text-sm text-gray-500 dark:text-gray-400 mb-4">
+            Check your connection and try again.
+          </p>
+          <button
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-60"
+          >
+            {isFetching ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <RefreshCw size={16} />
+            )}
+            Try again
+          </button>
+        </div>
       ) : notifications.length === 0 ? (
         <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-8 md:p-12 text-center">
           <div className="w-12 h-12 md:w-16 md:h-16 mx-auto bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-3 md:mb-4">

@@ -27,6 +27,7 @@ import {
   Legend,
 } from "recharts";
 import { useDashboard } from "@/hooks/dashboard/useDashboard";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import OnboardingChecklist from "@/components/OnboardingChecklist";
 import PullToRefresh from "@/components/PullToRefresh";
 import { categories } from "@/utils/categories";
@@ -114,29 +115,9 @@ const FALLBACK_HEX = ["#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ef4444", "#0
 export default function DashboardPage() {
   const { data: session } = useSession();
   const { data, isLoading, isError, error, refetch } = useDashboard();
+  const chart = useChartTheme();
 
   const userName = session?.user?.name?.split(" ")[0] || "User";
-
-  // ── Error State ──────────────────────
-  if (isError) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20">
-        <AlertCircle size={48} className="text-red-400 mb-4" />
-        <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
-          Failed to load dashboard
-        </h2>
-        <p className="text-gray-500 dark:text-gray-400 mb-4">
-          {(error as Error)?.message || "Something went wrong"}
-        </p>
-        <button
-          onClick={() => refetch()}
-          className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
-        >
-          Try Again
-        </button>
-      </div>
-    );
-  }
 
   const monthLabel =
     data?.monthLabel ||
@@ -170,6 +151,30 @@ export default function DashboardPage() {
       })),
     [data?.categoryBreakdown],
   );
+
+  // ── Error State ──────────────────────
+  // Must come AFTER every hook above: returning early before the useMemo
+  // calls changed the hook count between renders (rules-of-hooks), which
+  // crashes React when a background refetch flips isError.
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20">
+        <AlertCircle size={48} className="text-red-400 mb-4" />
+        <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
+          Failed to load dashboard
+        </h2>
+        <p className="text-gray-500 dark:text-gray-400 mb-4">
+          {(error as Error)?.message || "Something went wrong"}
+        </p>
+        <button
+          onClick={() => refetch()}
+          className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
+        >
+          Try Again
+        </button>
+      </div>
+    );
+  }
 
   return (
     <PullToRefresh onRefresh={() => refetch()}>
@@ -361,26 +366,22 @@ export default function DashboardPage() {
                       <stop offset="100%" stopColor="#ef4444" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
                   <XAxis
                     dataKey="label"
-                    tick={{ fontSize: 11, fill: "#6b7280" }}
+                    tick={{ fontSize: 11, fill: chart.tick }}
                     interval="preserveStartEnd"
                     minTickGap={16}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: "#6b7280" }}
+                    tick={{ fontSize: 11, fill: chart.tick }}
                     tickFormatter={(v: number) =>
                       Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`
                     }
                     width={50}
                   />
                   <Tooltip
-                    contentStyle={{
-                      borderRadius: 8,
-                      border: "1px solid #e5e7eb",
-                      fontSize: 12,
-                    }}
+                    contentStyle={chart.tooltip}
                     labelFormatter={(label) => `Day ${label}`}
                     formatter={(value, name) => [
                       formatCurrency(Number(value)),
@@ -460,17 +461,14 @@ export default function DashboardPage() {
                       innerRadius={42}
                       outerRadius={70}
                       paddingAngle={2}
+                      stroke={chart.pieStroke}
                     >
                       {pieData.map((entry, index) => (
                         <Cell key={`slice-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: "1px solid #e5e7eb",
-                        fontSize: 12,
-                      }}
+                      contentStyle={chart.tooltip}
                       formatter={(value) => formatCurrency(Number(value))}
                     />
                     <Legend

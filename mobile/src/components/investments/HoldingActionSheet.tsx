@@ -31,9 +31,23 @@ import {
 } from "@/hooks/useHoldings";
 import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
+import { useCurrency } from "@/lib/currency";
 import { hapticMedium } from "@/lib/haptics";
+import {
+  buyHoldingSchema,
+  sellHoldingSchema,
+  updateHoldingSchema,
+  updatePriceSchema,
+} from "@/_shared/validations/holding";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 import { SheetHeader } from "@/components/transactions/SheetHeader";
 
 export type HoldingActionMode = "buy" | "sell" | "price" | "edit";
@@ -62,6 +76,7 @@ export function HoldingActionSheet({
   accent = Tokens.brand,
 }: Props) {
   const dark = useColorScheme() === "dark";
+  const currencySymbol = useCurrency((s) => s.info().symbol);
 
   // Shared input state. Different modes consume different subsets.
   const [units, setUnits] = useState("");
@@ -71,10 +86,14 @@ export function HoldingActionSheet({
   const [symbol, setSymbol] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (field: string) =>
+    setErrors((p) => (p[field] ? { ...p, [field]: undefined } : p));
 
   // Reset / pre-fill whenever the sheet opens with new context.
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     setUnits("");
     setPrice(mode === "price" ? String(holding.currentPrice) : "");
     setAccountId("");
@@ -100,54 +119,63 @@ export function HoldingActionSheet({
   const priceMut = useUpdatePrice(holding._id);
   const editMut = useUpdateHoldingMeta(holding._id);
 
-  const numUnits = Number(units);
-  const numPrice = Number(price);
-
-  const canSubmit = (() => {
-    if (mode === "buy" || mode === "sell") {
-      if (!(numUnits > 0) || !(numPrice > 0) || !accountId) return false;
-      if (mode === "sell" && numUnits > holding.quantity) return false;
-      return true;
-    }
-    if (mode === "price") return numPrice >= 0;
-    if (mode === "edit") return name.trim().length >= 1;
-    return false;
-  })();
+  const numUnits = parseNumberInput(units);
+  const numPrice = parseNumberInput(price);
 
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const today = dayjs().format("YYYY-MM-DD");
+    // Validate against the client mirror of the server rules (quantity
+    // ≤ 6dp / ≤ 1e9, unit price > 0 / ≤ 4dp / ≤ 1e9) before sending.
+    let run: () => Promise<unknown>;
+    let errs: FieldErrors | null = null;
+    if (mode === "buy") {
+      const body = { fromAccountId: accountId, quantity: numUnits, pricePerUnit: numPrice, date: today };
+      const check = validateForm(buyHoldingSchema, body);
+      if (!check.ok) errs = check.errors;
+      run = () => buyMut.mutateAsync(body);
+    } else if (mode === "sell") {
+      const body = { toAccountId: accountId, quantity: numUnits, pricePerUnit: numPrice, date: today };
+      const check = validateForm(sellHoldingSchema, body);
+      if (!check.ok) errs = check.errors;
+      else if (numUnits > holding.quantity) {
+        errs = { quantity: `You only hold ${holding.quantity} units.` };
+      }
+      run = () => sellMut.mutateAsync(body);
+    } else if (mode === "price") {
+      const body = { currentPrice: numPrice };
+      const check = validateForm(updatePriceSchema, body);
+      if (!check.ok) errs = check.errors;
+      run = () => priceMut.mutateAsync(body);
+    } else {
+      const body = {
+        name: name.trim(),
+        symbol: symbol.trim() || null,
+        notes: notes.trim() || null,
+      };
+      const check = validateForm(updateHoldingSchema, body);
+      if (!check.ok) errs = check.errors;
+      else if (!body.name) errs = { name: "Name is required" };
+      run = () => editMut.mutateAsync(body);
+    }
+    if (errs) {
+      setErrors(errs);
+      return;
+    }
+    setErrors({});
     hapticMedium();
     setSubmitting(true);
     try {
-      const today = dayjs().format("YYYY-MM-DD");
-      if (mode === "buy") {
-        await buyMut.mutateAsync({
-          fromAccountId: accountId,
-          quantity: numUnits,
-          pricePerUnit: numPrice,
-          date: today,
-        });
-      } else if (mode === "sell") {
-        await sellMut.mutateAsync({
-          toAccountId: accountId,
-          quantity: numUnits,
-          pricePerUnit: numPrice,
-          date: today,
-        });
-      } else if (mode === "price") {
-        await priceMut.mutateAsync({ currentPrice: numPrice });
-      } else if (mode === "edit") {
-        await editMut.mutateAsync({
-          name: name.trim(),
-          symbol: symbol.trim() || null,
-          notes: notes.trim() || null,
-        });
-      }
+      await run();
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(`Couldn't ${mode}`, firstField ?? e.message ?? "Try again.");
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert(`Couldn't ${mode}`, e.message ?? "Try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -204,20 +232,30 @@ export function HoldingActionSheet({
               <AmountInput
                 dark={dark}
                 value={units}
-                onChange={(v) => setUnits(v.replace(/[^0-9.]/g, ""))}
+                onChange={(v) => {
+                  setUnits(v.replace(/[^0-9.]/g, ""));
+                  clearError("quantity");
+                }}
                 placeholder="0"
                 prefix=""
               />
+              <View style={{ height: 8 }} />
+              <FieldError message={errors.quantity} spacing={0} />
             </View>
             <View style={{ flex: 1 }}>
               <Label dark={dark}>Price / unit</Label>
               <AmountInput
                 dark={dark}
                 value={price}
-                onChange={(v) => setPrice(v.replace(/[^0-9.]/g, ""))}
+                onChange={(v) => {
+                  setPrice(v.replace(/[^0-9.]/g, ""));
+                  clearError("pricePerUnit");
+                }}
                 placeholder="0"
-                prefix="₹"
+                prefix={currencySymbol}
               />
+              <View style={{ height: 8 }} />
+              <FieldError message={errors.pricePerUnit} spacing={0} />
             </View>
           </View>
 
@@ -271,13 +309,18 @@ export function HoldingActionSheet({
                   account={a}
                   active={a._id === accountId}
                   accentColor={accent}
-                  onPress={() => setAccountId(a._id)}
+                  onPress={() => {
+                    setAccountId(a._id);
+                    clearError("fromAccountId");
+                    clearError("toAccountId");
+                  }}
                 />
               ))
             )}
           </ScrollView>
 
-          {mode === "sell" && numUnits > holding.quantity ? (
+          <FieldError message={errors.fromAccountId ?? errors.toAccountId} />
+          {mode === "sell" && numUnits > holding.quantity && !errors.quantity ? (
             <Text
               style={{
                 marginTop: -10,
@@ -299,10 +342,15 @@ export function HoldingActionSheet({
           <AmountInput
             dark={dark}
             value={price}
-            onChange={(v) => setPrice(v.replace(/[^0-9.]/g, ""))}
+            onChange={(v) => {
+              setPrice(v.replace(/[^0-9.]/g, ""));
+              clearError("currentPrice");
+            }}
             placeholder="0"
-            prefix="₹"
+            prefix={currencySymbol}
           />
+          <View style={{ height: 8 }} />
+          <FieldError message={errors.currentPrice} spacing={0} />
           <Text
             style={{
               marginTop: 8,
@@ -311,7 +359,7 @@ export function HoldingActionSheet({
               marginBottom: 22,
             }}
           >
-            Mark-to-market. Doesn't create a transaction — just updates the
+            Mark-to-market. Doesn&apos;t create a transaction — just updates the
             number used to compute market value and P&L.
           </Text>
         </>
@@ -323,12 +371,16 @@ export function HoldingActionSheet({
           <Label dark={dark}>Name</Label>
           <TextInput
             value={name}
-            onChangeText={setName}
+            onChangeText={(v) => {
+              setName(v);
+              clearError("name");
+            }}
             placeholder="Apple Inc."
             placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
             style={textInputStyle(dark)}
           />
-          <View style={{ height: 14 }} />
+          <View style={{ height: errors.name ? 8 : 14 }} />
+          <FieldError message={errors.name} spacing={10} />
           <Label dark={dark}>Symbol</Label>
           <TextInput
             value={symbol}
@@ -356,8 +408,8 @@ export function HoldingActionSheet({
               marginBottom: 22,
             }}
           >
-            Financial fields (avg cost, quantity, realized P&L) can't be
-            edited directly — they're derived from buys/sells. To correct
+            Financial fields (avg cost, quantity, realized P&L) can&apos;t be
+            edited directly — they&apos;re derived from buys/sells. To correct
             a wrong initial price: delete and re-add the holding.
           </Text>
         </>
@@ -367,12 +419,12 @@ export function HoldingActionSheet({
           when accent changes (NativeWind Pressable memo). */}
       <Pressable
         onPress={submit}
-        disabled={!canSubmit || submitting}
+        disabled={submitting}
         android_ripple={{ color: "rgba(255,255,255,0.18)" }}
         style={{
           borderRadius: 14,
           overflow: "hidden",
-          opacity: !canSubmit || submitting ? 0.5 : 1,
+          opacity: submitting ? 0.5 : 1,
           shadowColor: accent,
           shadowOpacity: 0.4,
           shadowRadius: 14,

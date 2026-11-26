@@ -446,7 +446,8 @@ export default function GoalsPage() {
                       <div>
                         <div className="flex items-center">
                           <div
-                            className={`w-10 h-10 ${goal.color} rounded-lg flex items-center justify-center mr-3`}
+                            className="w-10 h-10 rounded-lg flex items-center justify-center mr-3"
+                            style={{ backgroundColor: goal.color }}
                           >
                             <Flag className="text-white" size={20} />
                           </div>
@@ -691,7 +692,8 @@ export default function GoalsPage() {
                     className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 md:p-5 flex items-center"
                   >
                     <div
-                      className={`w-10 h-10 md:w-12 md:h-12 ${goal.color} rounded-lg flex items-center justify-center mr-3 md:mr-4 shrink-0`}
+                      className="w-10 h-10 md:w-12 md:h-12 rounded-lg flex items-center justify-center mr-3 md:mr-4 shrink-0"
+                      style={{ backgroundColor: goal.color }}
                     >
                       <Trophy className="text-white w-5 h-5 md:w-6 md:h-6" />
                     </div>
@@ -728,7 +730,7 @@ export default function GoalsPage() {
 
       {/* Tips Section */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
-        <div className="bg-blue-50 dark:bg-blue-950/30 p-4 md:p-5 rounded-xl border border-blue-100">
+        <div className="bg-blue-50 dark:bg-blue-950/30 p-4 md:p-5 rounded-xl border border-blue-100 dark:border-blue-900/50">
           <div className="flex items-start mb-3">
             <div className="bg-blue-100 dark:bg-blue-900/40 p-2 rounded-lg mr-3">
               <Target className="text-blue-600 dark:text-blue-300" size={20} />
@@ -741,7 +743,7 @@ export default function GoalsPage() {
           </p>
         </div>
 
-        <div className="bg-green-50 dark:bg-green-950/30 p-4 md:p-5 rounded-xl border border-green-100">
+        <div className="bg-green-50 dark:bg-green-950/30 p-4 md:p-5 rounded-xl border border-green-100 dark:border-green-900/50">
           <div className="flex items-start mb-3">
             <div className="bg-green-100 dark:bg-green-900/40 p-2 rounded-lg mr-3">
               <TrendingUp className="text-green-600 dark:text-green-300" size={20} />
@@ -803,7 +805,7 @@ export default function GoalsPage() {
                     defaultValue={editGoal?.name || ""}
                     className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                       formErrors.name
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                     placeholder="e.g. Emergency Fund, Vacation"
@@ -826,7 +828,7 @@ export default function GoalsPage() {
                     defaultValue={editGoal?.target || ""}
                     className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                       formErrors.target
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                     placeholder="0"
@@ -850,7 +852,7 @@ export default function GoalsPage() {
                         defaultValue={editGoal?.category || ""}
                         className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors ${
                           formErrors.category
-                            ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                            ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                             : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                         }`}
                       >
@@ -878,7 +880,7 @@ export default function GoalsPage() {
                         defaultValue={editGoal?.priority || "Medium"}
                         className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors ${
                           formErrors.priority
-                            ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                            ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                             : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                         }`}
                       >
@@ -911,9 +913,9 @@ export default function GoalsPage() {
                               .split("T")[0]
                           : ""
                       }
-                      className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors bg-white ${
+                      className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                         formErrors.deadline
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     />
@@ -932,9 +934,9 @@ export default function GoalsPage() {
                     <select
                       name="color"
                       defaultValue={editGoal?.color || "bg-blue-500"}
-                      className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors bg-white ${
+                      className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors ${
                         formErrors.color
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     >

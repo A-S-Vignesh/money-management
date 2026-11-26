@@ -11,15 +11,17 @@ import mongoose from "mongoose";
 // Accepts both NextAuth session cookies (web) and Bearer JWT (mobile) via
 // the unified `getUserId` helper.
 export async function GET(req: Request) {
-  const uid = await getUserId(req);
-  if (!uid) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
   try {
+    // Inside the try: getUserId hits the DB for bearer/session checks, and a
+    // DB blip must surface as a JSON 500, not an HTML error page.
+    const uid = await getUserId(req);
+    if (!uid) {
+      return Response.json(
+        { message: "Unauthorized", type: "error", success: false },
+        { status: 401 },
+      );
+    }
+
     await connectToDatabase();
 
     const userId = new mongoose.Types.ObjectId(uid);
@@ -72,8 +74,11 @@ export async function GET(req: Request) {
         { $sort: { total: -1 } },
       ]),
 
-      // 3. All accounts with balances
-      Account.find({ userId }).lean(),
+      // 3. All accounts with balances (lean bypasses the schema toJSON strip,
+      //    so exclude the sensitive account-number fields explicitly)
+      Account.find({ userId })
+        .select("-accountNumberHash -accountNumberEnc")
+        .lean(),
 
       // 4. Recent 5 transactions
       Transaction.find({ userId })

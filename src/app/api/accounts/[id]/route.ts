@@ -1,10 +1,29 @@
 // app/api/accounts/[id]/route.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import Account from "@/models/Account";
-import Transaction from "@/models/Transaction";
 import { updateAccountSchema } from "@/validations/account";
-import mongoose from "mongoose";
+import { isObjectId } from "@/validations/common";
+import { deriveAccountNumberFields } from "@/lib/crypto";
 import { getUserId } from "@/lib/mobileAuth";
+import { runInTransaction, TxAbort } from "@/lib/mongoTransaction";
+import { userMoneyFormatter } from "@/lib/moneyFormat";
+import {
+  checkAccountDeletable,
+  deriveAccountBalance,
+} from "@/lib/recomputeBalance";
+
+const unauthorized = () =>
+  Response.json(
+    { message: "Unauthorized", type: "error", success: false },
+    { status: 401 },
+  );
+
+const NOT_FOUND = {
+  message: "Account not found",
+  type: "error",
+  success: false,
+} as const;
+const notFound = () => Response.json(NOT_FOUND, { status: 404 });
 
 // ------------------ GET ------------------
 export async function GET(
@@ -14,28 +33,24 @@ export async function GET(
   const userId = await getUserId(req);
 
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error" },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
   const { id } = await params;
-  await connectToDatabase();
+  if (!isObjectId(id)) return notFound();
 
   try {
+    await connectToDatabase();
     const account = await Account.findOne({ _id: id, userId });
     if (!account) {
-      return Response.json(
-        { message: "Account not found", type: "error" },
-        { status: 404 },
-      );
+      return notFound();
     }
 
     return Response.json(
       {
         message: "Account fetched successfully",
         type: "success",
+        success: true,
         data: account,
       },
       { status: 200 },
@@ -43,7 +58,7 @@ export async function GET(
   } catch (error) {
     console.error("GET /api/accounts error:", error);
     return Response.json(
-      { message: "Failed to fetch account", type: "error" },
+      { message: "Failed to fetch account", type: "error", success: false },
       { status: 500 },
     );
   }
@@ -57,27 +72,33 @@ export async function PUT(
   const userId = await getUserId(req);
 
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error" },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
   const { id } = await params;
-  await connectToDatabase();
+  if (!isObjectId(id)) return notFound();
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
 
   try {
+    await connectToDatabase();
+
     const account = await Account.findOne({ _id: id, userId }).select("type");
     if (!account) {
-      return Response.json(
-        { message: "Account not found", type: "error" },
-        { status: 404 },
-      );
+      return notFound();
     }
 
     if (account.type === "system") {
       return Response.json(
-        { message: "Cannot edit system accounts", type: "warning" },
+        { message: "Cannot edit system accounts", type: "warning", success: false },
         { status: 403 },
       );
     }
@@ -87,12 +108,11 @@ export async function PUT(
         {
           message: `Cannot edit ${account.type} accounts here`,
           type: "warning",
+          success: false,
         },
         { status: 403 },
       );
     }
-
-    const body = await req.json();
 
     // Validate with Zod
     const parsed = updateAccountSchema.safeParse(body);
@@ -111,10 +131,29 @@ export async function PUT(
 
     // Spec: Balance is derived from transactions — never allow direct edits.
     // Strip balance even if somehow sent in the request body.
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { balance: _ignored, ...safeUpdate } = parsed.data as Record<string, unknown>;
+    const { balance: _ignored, accountNumber, ...safeUpdate } =
+      parsed.data as Record<string, unknown>;
 
-    const updated = await Account.findByIdAndUpdate(id, safeUpdate, {
+    // If a (new) account number was supplied, re-derive the stored forms. An
+    // empty string clears it. Omitted → leave whatever's already stored.
+    if (typeof accountNumber === "string") {
+      if (accountNumber.trim() === "") {
+        // Mongoose ignores `undefined` in an update, so clear with `null`.
+        Object.assign(safeUpdate, {
+          accountNumberLast4: null,
+          accountNumberHash: null,
+          accountNumberEnc: null,
+        });
+      } else {
+        Object.assign(safeUpdate, deriveAccountNumberFields(accountNumber));
+      }
+    }
+
+    // Scope the write to { _id, userId } as defense-in-depth — even though
+    // ownership was already checked above, this guarantees the update can never
+    // touch another user's account. The schema toJSON strip keeps the returned
+    // document free of the account-number hash/ciphertext.
+    const updated = await Account.findOneAndUpdate({ _id: id, userId }, safeUpdate, {
       new: true,
     });
 
@@ -122,6 +161,7 @@ export async function PUT(
       {
         message: "Account updated successfully",
         type: "success",
+        success: true,
         data: updated,
       },
       { status: 200 },
@@ -129,13 +169,19 @@ export async function PUT(
   } catch (error) {
     console.error("PUT /api/accounts error:", error);
     return Response.json(
-      { message: "Failed to update account", type: "error" },
+      { message: "Failed to update account", type: "error", success: false },
       { status: 500 },
     );
   }
 }
 
 // ------------------ DELETE ------------------
+//
+// Soft-delete only. Transactions are permanent history and stay pointing at
+// this account; NO other account's balance is touched. That is what keeps
+// `balance === deriveAccountBalance()` true for every remaining account — see
+// checkAccountDeletable() in lib/recomputeBalance.ts for why the old
+// "reverse the counterparty side of transfers" step created money.
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -144,136 +190,94 @@ export async function DELETE(
   const userId = await getUserId(req);
 
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error" },
-      { status: 401 },
-    );
+    return unauthorized();
   }
-
-  await connectToDatabase();
+  if (!isObjectId(id)) return notFound();
 
   try {
-    const account = await Account.findOne({ _id: id, userId });
+    await connectToDatabase();
 
-    if (!account) {
-      return Response.json(
-        { message: "Account not found", type: "error" },
-        { status: 404 },
+    await runInTransaction(async (session) => {
+      const account = await Account.findOne({ _id: id, userId }).session(
+        session ?? null,
       );
-    }
 
-    if (account.type === "system") {
-      return Response.json(
-        { message: "Cannot delete system accounts", type: "warning" },
-        { status: 403 },
-      );
-    }
+      if (!account) throw new TxAbort(404, NOT_FOUND);
+      // Idempotent: a double tap / retry of an already-deleted account is a
+      // no-op success rather than an error toast.
+      if (account.isDeleted) return;
 
-    if (account.type === "goal" || account.type === "investment") {
-      return Response.json(
-        {
+      if (account.type === "system") {
+        throw new TxAbort(403, {
+          message: "Cannot delete system accounts",
+          type: "warning",
+          success: false,
+        });
+      }
+
+      if (account.type === "goal" || account.type === "investment") {
+        throw new TxAbort(403, {
           message: `Cannot delete ${account.type} accounts here`,
           type: "warning",
-        },
-        { status: 403 },
-      );
-    }
+          success: false,
+        });
+      }
 
-    // Spec: Block deletion if balance is not zero
-    if (account.balance !== 0) {
-      const formatted = new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        maximumFractionDigits: 2,
-      }).format(Math.abs(account.balance));
-      return Response.json(
-        {
+      // Spec: block deletion while the account holds money — judged by the
+      // cached balance AND the ledger (float-noise tolerant), so a drifted
+      // cache can't hide funds that would vanish with the account.
+      const derived = await deriveAccountBalance(account._id, {
+        userId,
+        session,
+      });
+      const check = checkAccountDeletable(account.balance ?? 0, derived);
+      if (!check.ok) {
+        const formatted = (await userMoneyFormatter(userId))(
+          Math.abs(check.outstanding),
+        );
+        throw new TxAbort(400, {
           message: `This account has a balance of ${formatted}. Transfer or withdraw all funds before deleting.`,
           type: "warning",
-        },
-        { status: 400 },
-      );
-    }
-
-    // Spec: Transactions are permanent history — DO NOT delete them.
-    // Only reverse counterparty balances for transfer transactions that touched OTHER accounts.
-    const relatedTransactions = await Transaction.find({
-      userId,
-      $or: [{ fromAccountId: id }, { toAccountId: id }],
-    }).lean();
-
-    const isProd = process.env.NODE_ENV === "production";
-    let dbSession: mongoose.ClientSession | undefined = undefined;
-
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
-
-    try {
-      // Reverse counterparty balances for transfer transactions (only active accounts)
-      for (const txn of relatedTransactions) {
-        if (txn.type === "transfer") {
-          if (txn.fromAccountId?.toString() === id && txn.toAccountId) {
-            // We sent FROM this account → the counterparty received; reverse that credit
-            const counterparty = await Account.findOne({
-              _id: txn.toAccountId,
-              isDeleted: { $ne: true },
-            });
-            if (counterparty) {
-              await Account.findByIdAndUpdate(
-                txn.toAccountId,
-                { $inc: { balance: -txn.amount } },
-                isProd ? { session: dbSession } : undefined,
-              );
-            }
-          } else if (txn.toAccountId?.toString() === id && txn.fromAccountId) {
-            // We received INTO this account → the counterparty was debited; reverse that debit
-            const counterparty = await Account.findOne({
-              _id: txn.fromAccountId,
-              isDeleted: { $ne: true },
-            });
-            if (counterparty) {
-              await Account.findByIdAndUpdate(
-                txn.fromAccountId,
-                { $inc: { balance: txn.amount } },
-                isProd ? { session: dbSession } : undefined,
-              );
-            }
-          }
-        }
+          success: false,
+        });
       }
 
-      // Spec: Soft-delete the account — keep all transactions intact
-      await Account.findByIdAndUpdate(
-        id,
-        { isDeleted: true, deletedAt: new Date() },
-        isProd ? { session: dbSession } : undefined,
-      );
-
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-
-      return Response.json(
+      // Compare-and-set on the balance we just judged to be zero: a
+      // concurrent transaction crediting this account either conflicts
+      // (retried, then blocked above) or makes this match nothing. Pinning
+      // the cache to exactly 0 also drops any sub-paisa float residue.
+      const res = await Account.updateOne(
         {
-          message: "Account deleted successfully",
-          type: "success",
+          _id: account._id,
+          userId,
+          isDeleted: { $ne: true },
+          balance: account.balance,
         },
-        { status: 200 },
+        { $set: { isDeleted: true, deletedAt: new Date(), balance: 0 } },
+        { session },
       );
-    } catch (txError) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
+      if (res.matchedCount !== 1) {
+        throw new TxAbort(409, {
+          message: "This account just changed. Refresh and try again.",
+          type: "error",
+          success: false,
+        });
       }
-      throw txError;
-    }
+    });
+
+    return Response.json(
+      {
+        message: "Account deleted successfully",
+        type: "success",
+        success: true,
+      },
+      { status: 200 },
+    );
   } catch (error) {
+    if (error instanceof TxAbort) return error.toResponse();
     console.error("DELETE /api/accounts error:", error);
     return Response.json(
-      { message: "Failed to delete account", type: "error" },
+      { message: "Failed to delete account", type: "error", success: false },
       { status: 500 },
     );
   }

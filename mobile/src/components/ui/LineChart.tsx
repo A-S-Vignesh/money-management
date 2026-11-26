@@ -16,6 +16,9 @@ interface Props {
   labels?: string[];
   /** Number of horizontal grid lines (excluding top/bottom edges). */
   gridLines?: number;
+  /** Grid-line color. Defaults to a theme-neutral translucent gray that
+   *  stays visible on both light and dark backgrounds. */
+  gridColor?: string;
 }
 
 export function LineChart({
@@ -26,6 +29,7 @@ export function LineChart({
   fill,
   labels,
   gridLines = 3,
+  gridColor = "rgba(130,130,140,0.2)",
 }: Props) {
   if (values.length < 2) {
     return (
@@ -85,7 +89,7 @@ export function LineChart({
               x2={width - padX}
               y1={y}
               y2={y}
-              stroke="#ececf2"
+              stroke={gridColor}
               strokeWidth={1}
               strokeDasharray="3 4"
             />

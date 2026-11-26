@@ -8,18 +8,25 @@ import Holding from "@/models/Holding";
 import Account from "@/models/Account";
 import Transaction from "@/models/Transaction";
 import { createHoldingSchema } from "@/validations/holding";
-import mongoose from "mongoose";
 import { getUserId } from "@/lib/mobileAuth";
+import { runInTransaction, TxAbort } from "@/lib/mongoTransaction";
+import { applyBuy } from "@/lib/money";
+import {
+  AccountUnavailableError,
+  applyBalanceDeltas,
+  transactionBalanceDeltas,
+} from "@/lib/recomputeBalance";
 
-const isProd = process.env.NODE_ENV === "production";
+const unauthorized = () =>
+  Response.json(
+    { message: "Unauthorized", type: "error", success: false },
+    { status: 401 },
+  );
 
 export async function GET(req: Request) {
   const userId = await getUserId(req);
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
   try {
@@ -31,8 +38,11 @@ export async function GET(req: Request) {
     const query: Record<string, unknown> = { userId };
     if (!includeInactive) query.isActive = true;
 
+    // Safety cap so a pathological account can't return an unbounded payload.
+    // 500 is far above any realistic holdings count for one user.
     const holdings = await Holding.find(query)
       .sort({ updatedAt: -1 })
+      .limit(500)
       .populate("accountId", "name type")
       .lean();
 
@@ -54,13 +64,18 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const userId = await getUserId(req);
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
   const parsed = createHoldingSchema.safeParse(body);
   if (!parsed.success) {
     return Response.json(
@@ -88,88 +103,92 @@ export async function POST(req: Request) {
     notes,
   } = parsed.data;
 
-  const totalCost = +(quantity * pricePerUnit).toFixed(2);
+  // An opening position is a buy into an empty one: same rounding rules
+  // (6dp qty, 4dp avg cost, 2dp cash) as /buy.
+  const opening = applyBuy({ quantity: 0, avgCostPrice: 0 }, quantity, pricePerUnit);
+  if (opening.totalCost <= 0) {
+    return Response.json(
+      {
+        message: "Total value must be at least 0.01",
+        type: "error",
+        success: false,
+      },
+      { status: 422 },
+    );
+  }
 
   try {
     await connectToDatabase();
 
-    // ── Resolve investment account ──
-    // If the client passed an `accountId`, require it to be a valid
-    // investment-type account for this user. If not, auto-find any
-    // existing investment account; if there isn't one, auto-create a
-    // default "Brokerage" account. This mirrors how /api/goals creates
-    // a dedicated account for each new goal — a first-time user can
-    // add an investment without manually setting up a broker first.
-    let investAccount = null;
-    if (accountId) {
-      investAccount = await Account.findOne({
-        _id: accountId,
-        userId,
-        type: "investment",
-        isDeleted: { $ne: true },
-      });
-      if (!investAccount) {
-        return Response.json(
-          {
-            message: "Investment account not found.",
-            type: "error",
-            success: false,
-          },
-          { status: 400 },
-        );
-      }
-    } else {
-      investAccount = await Account.findOne({
-        userId,
-        type: "investment",
-        isDeleted: { $ne: true },
-      });
-      if (!investAccount) {
-        investAccount = await Account.create({
-          userId,
-          name: "Brokerage",
-          type: "investment",
-          balance: 0,
+    const holding = await runInTransaction(async (session) => {
+      // ── Resolve investment account ──
+      // If the client passed an `accountId`, require it to be a valid
+      // investment-type account for this user. If not, auto-find any
+      // existing investment account; if there isn't one, auto-create a
+      // default "Brokerage" account. This mirrors how /api/goals creates
+      // a dedicated account for each new goal — a first-time user can
+      // add an investment without manually setting up a broker first.
+      let investAccount = accountId
+        ? await Account.findOne({
+            _id: accountId,
+            userId,
+            type: "investment",
+            isDeleted: { $ne: true },
+          }).session(session ?? null)
+        : await Account.findOne({
+            userId,
+            type: "investment",
+            isDeleted: { $ne: true },
+          }).session(session ?? null);
+      if (!investAccount && accountId) {
+        throw new TxAbort(400, {
+          message: "Investment account not found.",
+          type: "error",
+          success: false,
         });
       }
-    }
+      if (!investAccount) {
+        [investAccount] = await Account.create(
+          [{ userId, name: "Brokerage", type: "investment", balance: 0 }],
+          { session },
+        );
+      }
+      const investmentAccountId = investAccount._id;
 
-    const cashAccount = await Account.findOne({
-      _id: fromAccountId,
-      userId,
-      isDeleted: { $ne: true },
-    });
-    if (!cashAccount) {
-      return Response.json(
-        { message: "Source account not found", type: "error", success: false },
-        { status: 400 },
-      );
-    }
-
-    let dbSession: mongoose.ClientSession | undefined;
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
-
-    try {
-      // Use the RESOLVED investment account id from here on. The client's
-      // `accountId` may have been undefined (auto-create path), so the
-      // local `investAccount` is the source of truth.
-      const resolvedInvestmentAccountId = investAccount._id;
+      if (String(investmentAccountId) === fromAccountId) {
+        throw new TxAbort(400, {
+          message: "Pay from a different account than the investment account.",
+          type: "error",
+          success: false,
+        });
+      }
+      const cashAccount = await Account.findOne({
+        _id: fromAccountId,
+        userId,
+        isDeleted: { $ne: true },
+      })
+        .select("_id type")
+        .session(session ?? null);
+      if (!cashAccount || cashAccount.type === "system") {
+        throw new TxAbort(400, {
+          message: "Source account not found",
+          type: "error",
+          success: false,
+        });
+      }
 
       // 1. Create the holding
-      const [holding] = await Holding.create(
+      const [created] = await Holding.create(
         [
           {
             userId,
-            accountId: resolvedInvestmentAccountId,
+            accountId: investmentAccountId,
             name,
             type,
             symbol: symbol || null,
-            quantity,
-            avgCostPrice: pricePerUnit,
-            currentPrice: pricePerUnit, // assume cost = current at creation
+            quantity: opening.quantity,
+            avgCostPrice: opening.avgCostPrice,
+            currentPrice: opening.avgCostPrice, // assume cost = current at creation
             priceUpdatedAt: new Date(),
             realizedPnL: 0,
             maturityDate: maturityDate ? new Date(maturityDate) : null,
@@ -178,61 +197,53 @@ export async function POST(req: Request) {
             isActive: true,
           },
         ],
-        isProd ? { session: dbSession } : undefined,
+        { session },
       );
 
       // 2. Linked transfer transaction: cash → investment account
+      const transfer = {
+        type: "transfer" as const,
+        amount: opening.totalCost,
+        fromAccountId,
+        toAccountId: String(investmentAccountId),
+      };
       await Transaction.create(
         [
           {
+            ...transfer,
             userId,
-            type: "transfer",
-            description: `Buy ${quantity} ${symbol || name}`,
+            description: `Buy ${opening.quantity} ${symbol || name}`,
             category: "Investment Buy",
-            amount: totalCost,
             date: date ? new Date(date) : new Date(),
-            fromAccountId,
-            toAccountId: resolvedInvestmentAccountId,
-            holdingId: holding._id,
+            holdingId: created._id,
           },
         ],
-        isProd ? { session: dbSession } : undefined,
+        { session },
       );
 
-      // 3. Apply balance changes
-      await Account.findByIdAndUpdate(
-        fromAccountId,
-        { $inc: { balance: -totalCost } },
-        isProd ? { session: dbSession } : undefined,
-      );
-      await Account.findByIdAndUpdate(
-        resolvedInvestmentAccountId,
-        { $inc: { balance: totalCost } },
-        isProd ? { session: dbSession } : undefined,
-      );
+      // 3. Apply balance changes (rounded, owner-scoped, active-only)
+      await applyBalanceDeltas(transactionBalanceDeltas(transfer), userId, session);
 
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
+      return created;
+    });
 
-      return Response.json(
-        {
-          message: "Holding created successfully",
-          type: "success",
-          success: true,
-          data: holding,
-        },
-        { status: 201 },
-      );
-    } catch (txErr) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
-      }
-      throw txErr;
-    }
+    return Response.json(
+      {
+        message: "Holding created successfully",
+        type: "success",
+        success: true,
+        data: holding,
+      },
+      { status: 201 },
+    );
   } catch (error) {
+    if (error instanceof TxAbort) return error.toResponse();
+    if (error instanceof AccountUnavailableError) {
+      return Response.json(
+        { message: "Source account not found", type: "error", success: false },
+        { status: 400 },
+      );
+    }
     console.error("POST /api/holdings error:", error);
     return Response.json(
       { message: "Failed to create holding", type: "error", success: false },

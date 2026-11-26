@@ -6,20 +6,19 @@
 // but it isn't IN the bottom tabs — reached via the side drawer's
 // "Settings" item.
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as LocalAuthentication from "expo-local-authentication";
 import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
 import {
   Activity,
   Bell,
@@ -51,16 +50,54 @@ import { useTheme } from "@/lib/theme";
 import { Tokens } from "@/lib/design";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
 import { useNotifPrefs } from "@/lib/notifications";
-import { lockTimeoutLabel, useSecurity } from "@/lib/security";
+import {
+  authenticateDevice,
+  canAuthenticateDevice,
+  lockTimeoutLabel,
+  useSecurity,
+} from "@/lib/security";
 import { queryClient } from "@/lib/queryClient";
 import { useToast } from "@/lib/toast";
-import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
+import { APP_VERSION } from "@/lib/appInfo";
+import { logout } from "@/lib/session";
 import { exportTransactionsCSV } from "@/lib/exportData";
 import { useCurrency } from "@/lib/currency";
 import { useDateFormat } from "@/lib/dateFormat";
 import { CurrencySheet } from "@/components/settings/CurrencySheet";
 import { DateFormatSheet } from "@/components/settings/DateFormatSheet";
+
+dayjs.extend(relativeTime);
+
+// Newest successful fetch across the whole query cache — i.e. when data on
+// screen was last actually synced with the server. Null until the first
+// fetch completes. Re-renders on cache updates plus a slow tick so the
+// "x min ago" label keeps moving.
+function latestDataUpdatedAt(): number | null {
+  let max = 0;
+  for (const q of queryClient.getQueryCache().getAll()) {
+    if (q.state.dataUpdatedAt > max) max = q.state.dataUpdatedAt;
+  }
+  return max > 0 ? max : null;
+}
+
+function useLastSyncedAt(): number | null {
+  const [value, setValue] = useState(latestDataUpdatedAt);
+  // The tick only exists to re-render so the relative label advances
+  // (setValue with an unchanged timestamp would bail out of rendering).
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const unsub = queryClient
+      .getQueryCache()
+      .subscribe(() => setValue(latestDataUpdatedAt()));
+    const tick = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => {
+      unsub();
+      clearInterval(tick);
+    };
+  }, []);
+  return value;
+}
 
 export default function SettingsScreen() {
   const dark = useColorScheme() === "dark";
@@ -133,17 +170,14 @@ export default function SettingsScreen() {
           return;
         }
       }
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: next
+      const result = await authenticateDevice(
+        next
           ? "Confirm to enable biometric unlock"
           : "Confirm to disable biometric unlock",
-        cancelLabel: "Cancel",
-        disableDeviceFallback: false,
-      });
+      );
       if (!result.success) return;
       await setBiometricEnabled(next);
-    } catch (e) {
-      console.warn("[settings] biometric toggle failed", e);
+    } catch {
       Alert.alert(
         next
           ? "Couldn't enable biometric unlock"
@@ -163,12 +197,41 @@ export default function SettingsScreen() {
   const darkOn = themePref === "dark" || (themePref === "system" && dark);
   const toggleDark = (next: boolean) => setThemeSmooth(next ? "dark" : "light");
 
-  // Last-sync stamp — tracks the real last-sync time.
-  const [lastSyncTime, setLastSyncTime] = useState(() => dayjs().subtract(2, "minute").toISOString());
+  // Real last-sync time: the newest successful fetch in the query cache.
+  const lastSyncedAt = useLastSyncedAt();
   const [isSyncing, setIsSyncing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const signOut = useAuth((s) => s.signOut);
+
+  // Account deletion is irreversible, so on top of the confirm dialog we
+  // require the device owner (biometric / passcode) when the device has
+  // any — someone holding an unlocked phone can't wipe the account.
+  const deleteAccount = async () => {
+    try {
+      if (await canAuthenticateDevice()) {
+        const auth = await authenticateDevice("Confirm account deletion");
+        if (!auth.success) return;
+      }
+    } catch {
+      Alert.alert("Couldn't verify it's you", "Try again in a moment.");
+      return;
+    }
+    setIsDeleting(true);
+    try {
+      await api("/api/account/delete", {
+        method: "DELETE",
+        body: { confirmation: "DELETE" },
+      });
+      await logout();
+      router.replace("/(auth)/login");
+      useToast.getState().info("Account deleted");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Try again";
+      Alert.alert("Couldn't delete account", msg);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   // Currency selector
   const currencyInfo = useCurrency((s) => s.info());
@@ -351,8 +414,9 @@ export default function SettingsScreen() {
                 if (isSyncing) return;
                 setIsSyncing(true);
                 try {
+                  // invalidateQueries refetches active queries and resolves
+                  // when they settle; useLastSyncedAt picks up the new time.
                   await queryClient.invalidateQueries();
-                  setLastSyncTime(dayjs().toISOString());
                   useToast.getState().success("Data synced");
                 } catch {
                   useToast.getState().error("Sync failed", "Check your connection");
@@ -365,7 +429,7 @@ export default function SettingsScreen() {
                   <ActivityIndicator size="small" color={Tokens.brand} />
                 ) : (
                   <ValueText>
-                    {dayjs().diff(lastSyncTime, "minute")}m ago
+                    {lastSyncedAt ? dayjs(lastSyncedAt).fromNow() : "Not yet"}
                   </ValueText>
                 )
               }
@@ -384,23 +448,7 @@ export default function SettingsScreen() {
                     {
                       text: "Delete permanently",
                       style: "destructive",
-                      onPress: async () => {
-                        setIsDeleting(true);
-                        try {
-                          await api("/api/account/delete", {
-                            method: "DELETE",
-                            body: { confirmation: "DELETE" },
-                          });
-                          await signOut();
-                          router.replace("/(auth)/login");
-                          useToast.getState().info("Account deleted");
-                        } catch (err) {
-                          const msg = err instanceof Error ? err.message : "Try again";
-                          Alert.alert("Couldn't delete account", msg);
-                        } finally {
-                          setIsDeleting(false);
-                        }
-                      },
+                      onPress: () => void deleteAccount(),
                     },
                   ],
                 );
@@ -458,7 +506,7 @@ export default function SettingsScreen() {
             letterSpacing: 0.3,
           }}
         >
-          Money Nest · v0.1.0 · Build {dayjs().format("YYYY.MM.DD")}
+          Money Nest · v{APP_VERSION}
         </Text>
       </ScrollView>
       <CurrencySheet
@@ -514,3 +562,7 @@ function Chevron({ dark }: { dark: boolean }) {
     />
   );
 }
+
+// Contain render errors to this route (friendly fallback + retry) instead
+// of taking down the whole app. See components/ErrorBoundary.tsx.
+export { RouteErrorBoundary as ErrorBoundary } from "@/components/ErrorBoundary";

@@ -1,12 +1,75 @@
+import { after } from "next/server";
+import type { ClientSession, Types } from "mongoose";
 import Transaction from "@/models/Transaction";
+import Holding from "@/models/Holding";
 import { getUserId } from "@/lib/mobileAuth";
 import { connectToDatabase } from "@/lib/mongodb";
-import Account from "@/models/Account";
-import { updateTransactionSchema } from "@/validations/transaction";
-import { syncGoalCompletion } from "@/lib/recomputeBalance";
-import mongoose from "mongoose";
+import { runInTransaction, TxAbort } from "@/lib/mongoTransaction";
+import {
+  resolveTransactionEdit,
+  updateTransactionSchema,
+} from "@/validations/transaction";
+import { isObjectId } from "@/validations/common";
+import {
+  AccountUnavailableError,
+  applyBalanceDeltas,
+  deletionBalanceDeltas,
+  editBalanceDeltas,
+  syncGoalCompletion,
+} from "@/lib/recomputeBalance";
 
-const isProd = process.env.NODE_ENV === "production";
+const unauthorized = () =>
+  Response.json(
+    { success: false, type: "error", message: "Unauthorized" },
+    { status: 401 },
+  );
+
+const NOT_FOUND = {
+  success: false,
+  type: "error",
+  message: "Transaction not found",
+} as const;
+const notFound = () => Response.json(NOT_FOUND, { status: 404 });
+
+// A balance write hit an account that's soft-deleted (frozen at 0 so account
+// deletion never moves other balances) or not the caller's.
+const accountUnavailable = () =>
+  Response.json(
+    {
+      success: false,
+      type: "error",
+      message:
+        "This transaction involves an account that has been deleted or isn't available, so its amount or accounts can't be changed.",
+    },
+    { status: 409 },
+  );
+
+// Buy/sell rows are the cash leg of a holding update (quantity, average cost,
+// realized P&L). Editing or deleting just this leg would leave the position
+// out of sync with the money, so while the holding exists they're managed
+// from the investment screen. Once the holding itself is deleted the row is
+// plain history and becomes editable again.
+async function assertNotHoldingLinked(
+  holdingId: Types.ObjectId | null | undefined,
+  userId: string,
+  session: ClientSession | undefined,
+): Promise<void> {
+  if (!holdingId) return;
+  const holdingExists = await Holding.exists({ _id: holdingId, userId }).session(
+    session ?? null,
+  );
+  if (holdingExists) {
+    throw new TxAbort(409, {
+      success: false,
+      type: "warning",
+      message:
+        "This transaction belongs to an investment. Manage this from the investment instead.",
+    });
+  }
+}
+
+const idsOf = (...ids: unknown[]): string[] =>
+  Array.from(new Set(ids.filter(Boolean).map((v) => String(v))));
 
 export async function GET(
   req: Request,
@@ -14,27 +77,26 @@ export async function GET(
 ) {
   const userId = await getUserId(req);
   if (!userId) {
-    return new Response("Unauthorized", { status: 401 });
+    return unauthorized();
   }
   const { id } = await params;
+  if (!isObjectId(id)) return notFound();
   try {
     await connectToDatabase();
     const transaction = await Transaction.findOne({ _id: id, userId });
     if (!transaction) {
-      return Response.json(
-        { message: "Transaction not found", type: "error" },
-        { status: 404 },
-      );
+      return notFound();
     }
     return Response.json({
       message: "Transaction Fetched Successfully",
       type: "success",
+      success: true,
       data: transaction,
     });
   } catch (error) {
     console.error("GET /api/transactions/[id] error:", error);
     return Response.json(
-      { message: "Failed to fetch transaction", type: "error" },
+      { message: "Failed to fetch transaction", type: "error", success: false },
       { status: 500 },
     );
   }
@@ -47,11 +109,21 @@ export async function PUT(
   const userId = await getUserId(req);
 
   if (!userId) {
-    return new Response("Unauthorized", { status: 401 });
+    return unauthorized();
   }
 
   const { id } = await params;
-  const body = await req.json();
+  if (!isObjectId(id)) return notFound();
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { success: false, type: "error", message: "Request body must be valid JSON" },
+      { status: 400 },
+    );
+  }
 
   // Validate with Zod
   const parsed = updateTransactionSchema.safeParse(body);
@@ -68,188 +140,104 @@ export async function PUT(
     );
   }
 
-  const updatedData = parsed.data;
-
   try {
     await connectToDatabase();
 
-    // Fetch old transaction
-    const oldTransaction = await Transaction.findOne({ _id: id, userId });
-    if (!oldTransaction) {
-      return Response.json(
-        { message: "Transaction not found", type: "error" },
-        { status: 404 },
+    const { transaction, touched } = await runInTransaction(async (session) => {
+      // Read the current row INSIDE the transaction — the reversal must be
+      // computed from the version we're about to overwrite, not one read
+      // before a concurrent edit landed.
+      const old = await Transaction.findOne({ _id: id, userId }).session(
+        session ?? null,
       );
-    }
+      if (!old) throw new TxAbort(404, NOT_FOUND);
+      await assertNotHoldingLinked(old.holdingId, userId, session);
 
-    const {
-      type: oldType,
-      amount: oldAmount,
-      fromAccountId: oldFrom,
-      toAccountId: oldTo,
-    } = oldTransaction;
-
-    // MongoDB sessions/transactions only work on replica sets (not local standalone MongoDB)
-    let dbSession: mongoose.ClientSession | undefined = undefined;
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
-
-    try {
-      // 🔹 Step 1: Undo old transaction (skip if account was soft-deleted)
-      if (oldType === "income") {
-        if (oldTo) {
-          const acc = await Account.findOne({ _id: oldTo, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              oldTo,
-              { $inc: { balance: -oldAmount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-      } else if (oldType === "expense") {
-        if (oldFrom) {
-          const acc = await Account.findOne({ _id: oldFrom, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              oldFrom,
-              { $inc: { balance: oldAmount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-      } else if (oldType === "transfer") {
-        if (oldFrom) {
-          const acc = await Account.findOne({ _id: oldFrom, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              oldFrom,
-              { $inc: { balance: oldAmount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-        if (oldTo) {
-          const acc = await Account.findOne({ _id: oldTo, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              oldTo,
-              { $inc: { balance: -oldAmount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
+      // The balance effect is computed from the FULL effective document —
+      // stored values with the (possibly partial) patch laid over them — so
+      // a category-only swipe can't zero the amount. Also validates the
+      // merged row: category vs. effective type, required account sides,
+      // transfer from ≠ to.
+      const resolved = resolveTransactionEdit(old, parsed.data);
+      if (!resolved.success) {
+        throw new TxAbort(422, {
+          message: "Validation failed",
+          type: "error",
+          success: false,
+          errors: resolved.errors,
+        });
       }
 
-      // 🔹 Step 2: Apply new transaction (block if new account is soft-deleted)
-      const {
-        type: newType,
-        amount: newAmount = 0,
-        fromAccountId: newFrom,
-        toAccountId: newTo,
-      } = updatedData;
+      const before = {
+        type: old.type,
+        amount: old.amount,
+        fromAccountId: old.fromAccountId,
+        toAccountId: old.toAccountId,
+      };
 
-      // Validate new accounts are active
-      const newAccIds = [newFrom, newTo].filter(Boolean);
-      if (newAccIds.length > 0) {
-        const activeNewAccs = await Account.find({
-          _id: { $in: newAccIds },
-          isDeleted: { $ne: true },
-        }).select("_id");
-        const activeNewIds = activeNewAccs.map((a) => a._id.toString());
-        for (const accId of newAccIds) {
-          if (!activeNewIds.includes(accId!)) {
-            if (isProd && dbSession) {
-              await dbSession.abortTransaction();
-              dbSession.endSession();
-            }
-            return Response.json(
-              { message: "One or more selected accounts are no longer available (deleted).", type: "error" },
-              { status: 400 },
-            );
-          }
-        }
-      }
-
-      if (newType === "income") {
-        if (newTo) {
-          await Account.findByIdAndUpdate(
-            newTo,
-            { $inc: { balance: newAmount } },
-            isProd ? { session: dbSession } : undefined,
-          );
-        }
-      } else if (newType === "expense") {
-        if (newFrom) {
-          await Account.findByIdAndUpdate(
-            newFrom,
-            { $inc: { balance: -newAmount } },
-            isProd ? { session: dbSession } : undefined,
-          );
-        }
-      } else if (newType === "transfer") {
-        if (newFrom) {
-          await Account.findByIdAndUpdate(
-            newFrom,
-            { $inc: { balance: -newAmount } },
-            isProd ? { session: dbSession } : undefined,
-          );
-        }
-        if (newTo) {
-          await Account.findByIdAndUpdate(
-            newTo,
-            { $inc: { balance: newAmount } },
-            isProd ? { session: dbSession } : undefined,
-          );
-        }
-      }
-
-      // 🔹 Step 3: Save updated transaction
-      const transaction = await Transaction.findOneAndUpdate(
-        { _id: id, userId },
-        updatedData,
-        isProd ? { new: true, session: dbSession } : { new: true },
-      );
-
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-
-      // Re-sync goal completion for every account this edit touched
-      // (old + new). Bidirectional, so reducing the amount can un-complete.
-      const goalSyncTargets = Array.from(
-        new Set(
-          [oldFrom, oldTo, newFrom, newTo]
-            .filter((id): id is NonNullable<typeof id> => !!id)
-            .map((id) => id.toString()),
-        ),
-      );
-      Promise.allSettled(
-        goalSyncTargets.map((id) => syncGoalCompletion(id)),
-      ).catch(() => {});
-
-      return Response.json(
+      // Compare-and-set on the money fields the deltas were computed from.
+      // In a transaction a concurrent edit already surfaces as a (retried)
+      // write conflict; this guard also keeps a standalone dev mongod from
+      // double-applying.
+      const updated = await Transaction.findOneAndUpdate(
         {
-          message: "Transaction Updated Successfully",
-          type: "success",
-          data: transaction,
+          _id: id,
+          userId,
+          type: old.type,
+          amount: old.amount,
+          fromAccountId: old.fromAccountId ?? null,
+          toAccountId: old.toAccountId ?? null,
         },
-        { status: 200 },
+        { $set: resolved.set },
+        { session, new: true, runValidators: true },
       );
-    } catch (txError) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
+      if (!updated) {
+        throw new TxAbort(409, {
+          success: false,
+          type: "error",
+          message:
+            "This transaction was changed by another request. Refresh and try again.",
+        });
       }
-      throw txError;
-    }
+
+      // Reverse the old effect and apply the new one as a single netted
+      // write per account (a category-only edit writes no balances at all).
+      await applyBalanceDeltas(
+        editBalanceDeltas(before, resolved.effective),
+        userId,
+        session,
+      );
+
+      return {
+        transaction: updated,
+        touched: idsOf(
+          before.fromAccountId,
+          before.toAccountId,
+          resolved.effective.fromAccountId,
+          resolved.effective.toAccountId,
+        ),
+      };
+    });
+
+    // Re-sync goal completion for every account this edit touched (old +
+    // new). Bidirectional, so reducing the amount can un-complete.
+    after(() => syncGoals(touched));
+
+    return Response.json(
+      {
+        message: "Transaction Updated Successfully",
+        type: "success",
+        success: true,
+        data: transaction,
+      },
+      { status: 200 },
+    );
   } catch (error) {
+    if (error instanceof TxAbort) return error.toResponse();
+    if (error instanceof AccountUnavailableError) return accountUnavailable();
     console.error("PUT /api/transactions/[id] error:", error);
     return Response.json(
-      { message: "Failed to update transaction", type: "error" },
+      { message: "Failed to update transaction", type: "error", success: false },
       { status: 500 },
     );
   }
@@ -262,119 +250,66 @@ export async function DELETE(
   const userId = await getUserId(req);
 
   if (!userId) {
-    return new Response("Unauthorized", { status: 401 });
+    return unauthorized();
   }
 
   const { id } = await params;
+  if (!isObjectId(id)) return notFound();
 
   try {
     await connectToDatabase();
 
-    // Find the transaction first
-    const transaction = await Transaction.findOne({ _id: id, userId });
+    const touched = await runInTransaction(async (session) => {
+      const existing = await Transaction.findOne({ _id: id, userId })
+        .select("holdingId")
+        .session(session ?? null);
+      if (!existing) throw new TxAbort(404, NOT_FOUND);
+      await assertNotHoldingLinked(existing.holdingId, userId, session);
 
-    if (!transaction) {
-      return Response.json(
-        { message: "Transaction not found", type: "error" },
-        { status: 404 },
+      // Delete FIRST and reverse from the row actually removed. A double tap
+      // (or two devices) racing here: only one findOneAndDelete returns the
+      // document; the other gets null and reverses nothing — previously both
+      // reversed the balance.
+      const removed = await Transaction.findOneAndDelete(
+        { _id: id, userId },
+        { session },
       );
-    }
+      if (!removed) throw new TxAbort(404, NOT_FOUND);
 
-    const { type, amount, fromAccountId, toAccountId } = transaction;
+      await applyBalanceDeltas(deletionBalanceDeltas(removed), userId, session);
+      return idsOf(removed.fromAccountId, removed.toAccountId);
+    });
 
-    // MongoDB sessions/transactions only work on replica sets (not local standalone MongoDB)
-    let dbSession: mongoose.ClientSession | undefined = undefined;
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
+    // Re-sync goal completion for any goal accounts this deletion touched.
+    // Removing money from a goal account may bring it back below target.
+    after(() => syncGoals(touched));
 
-    try {
-      // 🔹 Reverse balance effect (skip if account is soft-deleted)
-      if (type === "income") {
-        if (toAccountId) {
-          const acc = await Account.findOne({ _id: toAccountId, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              toAccountId,
-              { $inc: { balance: -amount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-      } else if (type === "expense") {
-        if (fromAccountId) {
-          const acc = await Account.findOne({ _id: fromAccountId, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              fromAccountId,
-              { $inc: { balance: amount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-      } else if (type === "transfer") {
-        if (fromAccountId) {
-          const acc = await Account.findOne({ _id: fromAccountId, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              fromAccountId,
-              { $inc: { balance: amount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-        if (toAccountId) {
-          const acc = await Account.findOne({ _id: toAccountId, isDeleted: { $ne: true } });
-          if (acc) {
-            await Account.findByIdAndUpdate(
-              toAccountId,
-              { $inc: { balance: -amount } },
-              isProd ? { session: dbSession } : undefined,
-            );
-          }
-        }
-      }
-
-      // 🔹 Now delete the transaction
-      await Transaction.findByIdAndDelete(
-        id,
-        isProd ? { session: dbSession } : undefined,
-      );
-
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-
-      // Re-sync goal completion for any goal accounts this deletion touched.
-      // Removing money from a goal account may bring it back below target.
-      const goalSyncTargets = [fromAccountId, toAccountId]
-        .filter((id): id is NonNullable<typeof id> => !!id)
-        .map((id) => id.toString());
-      Promise.allSettled(
-        goalSyncTargets.map((id) => syncGoalCompletion(id)),
-      ).catch(() => {});
-
-      return Response.json(
-        {
-          message: "Transaction deleted and balances updated",
-          type: "success",
-        },
-        { status: 200 },
-      );
-    } catch (txError) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
-      }
-      throw txError;
-    }
+    return Response.json(
+      {
+        message: "Transaction deleted and balances updated",
+        type: "success",
+        success: true,
+      },
+      { status: 200 },
+    );
   } catch (error) {
+    if (error instanceof TxAbort) return error.toResponse();
+    if (error instanceof AccountUnavailableError) return accountUnavailable();
     console.error("DELETE /api/transactions/[id] error:", error);
     return Response.json(
-      { message: "Failed to delete transaction", type: "error" },
+      { message: "Failed to delete transaction", type: "error", success: false },
       { status: 500 },
     );
+  }
+}
+
+async function syncGoals(accountIds: string[]): Promise<void> {
+  const results = await Promise.allSettled(
+    accountIds.map((accId) => syncGoalCompletion(accId)),
+  );
+  for (const r of results) {
+    if (r.status === "rejected") {
+      console.error("Goal completion sync failed:", r.reason);
+    }
   }
 }

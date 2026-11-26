@@ -8,15 +8,15 @@ import Notification from "@/models/Notification";
 import { getUserId } from "@/lib/mobileAuth";
 
 export async function DELETE(req: Request) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
-  }
-
   try {
+    const userId = await getUserId(req);
+    if (!userId) {
+      return Response.json(
+        { message: "Unauthorized", type: "error", success: false },
+        { status: 401 },
+      );
+    }
+
     await connectToDatabase();
     const result = await Notification.deleteMany({
       userId: userId,

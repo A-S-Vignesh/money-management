@@ -1,20 +1,27 @@
+import { after } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import Goal from "@/models/Goal";
 import Account from "@/models/Account";
-import { createGoalSchema } from "@/validations/goal";
+import { createGoalSchema, isDeadlineAcceptable } from "@/validations/goal";
 import { createNotification } from "@/lib/notifications";
-import mongoose from "mongoose";
+import { userMoneyFormatter } from "@/lib/moneyFormat";
 import { getUserId } from "@/lib/mobileAuth";
+import { runInTransaction } from "@/lib/mongoTransaction";
+import { roundMoney } from "@/lib/money";
+
+const unauthorized = () =>
+  Response.json(
+    { message: "Unauthorized", type: "error", success: false },
+    { status: 401 },
+  );
 
 // GET: /api/goals — with pagination + priority filter
 export async function GET(req: Request) {
   const userId = await getUserId(req);
 
   if (!userId) {
-    return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
-    );
+    return unauthorized();
   }
 
   try {
@@ -87,60 +94,57 @@ export async function GET(req: Request) {
   }
 }
 
-// POST: /api/goals — atomic: create account + goal in one session
+// POST: /api/goals — atomic: create account + goal in one transaction
 export async function POST(req: Request) {
   const userId = await getUserId(req);
 
   if (!userId) {
+    return unauthorized();
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
     return Response.json(
-      { message: "Unauthorized", type: "error", success: false },
-      { status: 401 },
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
     );
   }
 
+  const parsed = createGoalSchema.safeParse(body);
+  if (!parsed.success) {
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    return Response.json(
+      {
+        message: "Validation failed",
+        type: "error",
+        success: false,
+        errors: fieldErrors,
+      },
+      { status: 422 },
+    );
+  }
+
+  const deadlineDate = new Date(parsed.data.deadline);
+  if (!isDeadlineAcceptable(deadlineDate)) {
+    return Response.json(
+      {
+        message: "Deadline cannot be before today",
+        type: "warning",
+        success: false,
+      },
+      { status: 400 },
+    );
+  }
+  const target = roundMoney(parsed.data.target);
+
   try {
     await connectToDatabase();
-    const body = await req.json();
 
-    const parsed = createGoalSchema.safeParse(body);
-    if (!parsed.success) {
-      const fieldErrors = parsed.error.flatten().fieldErrors;
-      return Response.json(
-        {
-          message: "Validation failed",
-          type: "error",
-          success: false,
-          errors: fieldErrors,
-        },
-        { status: 422 },
-      );
-    }
-
-    const { deadline } = parsed.data;
-    const deadlineDate = new Date(deadline);
-
-    if (deadlineDate < new Date()) {
-      return Response.json(
-        {
-          message: "Deadline cannot be before today",
-          type: "warning",
-          success: false,
-        },
-        { status: 400 },
-      );
-    }
-
-    // Spec: Create account + goal atomically
-    const isProd = process.env.NODE_ENV === "production";
-    let dbSession: mongoose.ClientSession | undefined = undefined;
-
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
-
-    let newGoal;
-    try {
+    // Spec: Create account + goal atomically — a crash between the two can no
+    // longer leave an orphan goal account.
+    const newGoal = await runInTransaction(async (session) => {
       // Step 1: Create linked goal account
       const [newAccount] = await Account.create(
         [
@@ -151,45 +155,41 @@ export async function POST(req: Request) {
             balance: 0,
           },
         ],
-        isProd ? { session: dbSession } : undefined,
+        { session },
       );
 
       // Step 2: Create goal and link the new account
-      [newGoal] = await Goal.create(
+      const [goal] = await Goal.create(
         [
           {
             ...parsed.data,
+            target,
+            deadline: deadlineDate,
             userId: userId,
             accountId: newAccount._id,
           },
         ],
-        isProd ? { session: dbSession } : undefined,
+        { session },
       );
+      return goal;
+    });
 
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-    } catch (txError) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
-      }
-      throw txError;
-    }
-
-    // Fire-and-forget notification
+    // Notification after the response, via after() so a serverless runtime
+    // doesn't freeze it mid-flight (createNotification never throws).
     const deadlineStr = deadlineDate.toLocaleDateString("en-IN", {
       day: "numeric",
       month: "short",
       year: "numeric",
     });
-    createNotification({
-      userId: userId,
-      type: "goal",
-      title: `New Goal: ${parsed.data.name}`,
-      message: `Target ₹${parsed.data.target.toLocaleString("en-IN")} by ${deadlineStr}`,
-    }).catch(() => {});
+    after(async () => {
+      const money = await userMoneyFormatter(userId);
+      await createNotification({
+        userId: userId,
+        type: "goal",
+        title: `New Goal: ${parsed.data.name}`,
+        message: `Target ${money(target)} by ${deadlineStr}`,
+      });
+    });
 
     return Response.json(
       {

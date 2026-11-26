@@ -19,6 +19,7 @@ import Animated, {
   useAnimatedStyle,
 } from "react-native-reanimated";
 import { FolderInput, Trash2 } from "lucide-react-native";
+import { formatCurrency } from "@/lib/format";
 
 import { TxRow } from "./TxRow";
 import {
@@ -127,7 +128,7 @@ export function SwipeableTxRow({ tx, last, onPress }: Props) {
     swipeableRef.current?.close();
     Alert.alert(
       "Delete transaction?",
-      `"${tx.description}" for ₹${tx.amount.toLocaleString()} will be permanently deleted.`,
+      `"${tx.description}" for ${formatCurrency(tx.amount)} will be permanently deleted.`,
       [
         { text: "Cancel", style: "cancel" },
         {

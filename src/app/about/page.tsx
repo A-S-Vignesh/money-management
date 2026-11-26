@@ -242,6 +242,14 @@ import {
   PieChart,
   DollarSign,
 } from "lucide-react";
+import { pageMetadata } from "../siteConfig";
+
+export const metadata = pageMetadata({
+  title: "About us",
+  description:
+    "Meet the team behind Money Nest and the mission to make personal finance simple, private and stress-free.",
+  path: "/about",
+});
 
 export default function AboutPage() {
   const teamMembers = [

@@ -1,90 +1,37 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "./siteConfig";
+
+type Entry = {
+  path: string;
+  changeFrequency: NonNullable<MetadataRoute.Sitemap[number]["changeFrequency"]>;
+  priority: number;
+};
+
+// Public, indexable pages only. Origin comes from NEXT_PUBLIC_SITE_URL
+// (see siteConfig.ts) so previews/custom domains emit their own URLs.
+const ENTRIES: Entry[] = [
+  { path: "/", changeFrequency: "yearly", priority: 1 },
+  { path: "/features/expense-tracking", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/features/budget-planning", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/features/investments", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/features/bill-reminders", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/features/reports", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/features/savings-goals", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/pricing", changeFrequency: "yearly", priority: 0.7 },
+  { path: "/about", changeFrequency: "yearly", priority: 0.6 },
+  { path: "/contact", changeFrequency: "yearly", priority: 0.6 },
+  { path: "/terms", changeFrequency: "yearly", priority: 0.4 },
+  { path: "/privacy", changeFrequency: "yearly", priority: 0.4 },
+  { path: "/cookies", changeFrequency: "yearly", priority: 0.4 },
+  { path: "/login", changeFrequency: "yearly", priority: 0.3 },
+];
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [
-    {
-      url: "https://moneynestapp.vercel.app/",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 1,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/expense-tracking",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/budget-planning",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/investments",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/bill-reminders",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/reports",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/features/savings-goals",
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/pricing",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.7,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/about",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.6,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/contact",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.6,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/terms",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.4,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/privacy",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.4,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/cookies",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.4,
-    },
-    {
-      url: "https://moneynestapp.vercel.app/login",
-      lastModified: new Date(),
-      changeFrequency: "yearly",
-      priority: 0.3,
-    },
-  ];
+  const lastModified = new Date();
+  return ENTRIES.map(({ path, changeFrequency, priority }) => ({
+    url: `${SITE_URL}${path}`,
+    lastModified,
+    changeFrequency,
+    priority,
+  }));
 }

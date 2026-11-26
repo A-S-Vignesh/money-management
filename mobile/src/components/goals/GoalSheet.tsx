@@ -13,7 +13,6 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   View,
@@ -48,9 +47,19 @@ import {
 } from "@/hooks/useGoals";
 import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
+import { useCurrency } from "@/lib/currency";
 import { hapticMedium } from "@/lib/haptics";
+import { createGoalSchema } from "@/_shared";
+import { moneyAmount } from "@/_shared/validations/money";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 import { SheetHeader } from "@/components/transactions/SheetHeader";
 
 interface Props {
@@ -69,6 +78,16 @@ const CATEGORIES: Array<{ id: string; label: string; Icon: LucideIcon }> = [
   { id: "Education", label: "Education", Icon: GraduationCap },
   { id: "Other", label: "Other", Icon: Briefcase },
 ];
+
+// The vendored shared goal schema still lists the old web categories /
+// tailwind colour classes, while the server (and this picker) use the chip
+// ids + hex colours below. Validate the fields that agree with the shared
+// schema; category and colour are constrained by the pickers themselves.
+const goalFormSchema = createGoalSchema.pick({
+  name: true,
+  target: true,
+  deadline: true,
+});
 
 const COLORS = [
   "#6366f1",
@@ -111,9 +130,11 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
   const [color, setColor] = useState(COLORS[0]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     if (editing) {
       setName(editing.name);
       setCategory(editing.category);
@@ -137,26 +158,32 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
   const updateMut = useUpdateGoal(editing?._id ?? "");
   const deleteMut = useDeleteGoal();
 
-  const numericTarget = Number(target);
+  const numericTarget = parseNumberInput(target);
   const numericSaved = Number(savedInitial) || 0;
-  const canSubmit =
-    name.trim().length >= 2 && numericTarget > 0 && !!deadline && !!color;
 
   const PreviewIcon = useMemo(() => iconForCategory(category), [category]);
   const pct = numericTarget > 0 ? Math.min(100, (numericSaved / numericTarget) * 100) : 0;
 
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const body = {
+      name: name.trim(),
+      target: numericTarget,
+      category,
+      deadline,
+      color,
+    };
+    const check = validateForm(goalFormSchema, body, {
+      target: { schema: moneyAmount("Target amount"), value: numericTarget },
+    });
+    if (!check.ok) {
+      setErrors(check.errors);
+      return;
+    }
+    setErrors({});
     hapticMedium();
     setSubmitting(true);
     try {
-      const body = {
-        name: name.trim(),
-        target: numericTarget,
-        category,
-        deadline,
-        color,
-      };
       if (editing) {
         await updateMut.mutateAsync(body);
       } else {
@@ -165,11 +192,15 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(
-        editing ? "Couldn't update goal" : "Couldn't create goal",
-        firstField ?? e.message ?? "Try again.",
-      );
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert(
+          editing ? "Couldn't update goal" : "Couldn't create goal",
+          e.message ?? "Try again.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -310,7 +341,10 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
       <Label dark={dark}>Goal name</Label>
       <TextInput
         value={name}
-        onChangeText={setName}
+        onChangeText={(v) => {
+          setName(v);
+          if (errors.name) setErrors((p) => ({ ...p, name: undefined }));
+        }}
         placeholder="e.g. Emergency fund"
         placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
         style={{
@@ -322,9 +356,10 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
           borderColor: dark ? Tokens.borderDark : Tokens.border,
           color: dark ? Tokens.textDarkPrimary : Tokens.text,
           fontSize: 14.5,
-          marginBottom: 18,
+          marginBottom: errors.name ? 8 : 18,
         }}
       />
+      <FieldError message={errors.name} />
 
       {/* Type chips — 2x4 grid */}
       <Label dark={dark}>Type</Label>
@@ -387,13 +422,18 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
       </View>
 
       {/* Target + saved-so-far side by side */}
-      <View style={{ flexDirection: "row", gap: 10, marginBottom: 18 }}>
+      <View
+        style={{ flexDirection: "row", gap: 10, marginBottom: errors.target ? 8 : 18 }}
+      >
         <View style={{ flex: 1 }}>
           <Label dark={dark}>Target</Label>
           <AmountInput
             dark={dark}
             value={target}
-            onChange={(v) => setTarget(v.replace(/[^0-9.]/g, ""))}
+            onChange={(v) => {
+              setTarget(v.replace(/[^0-9.]/g, ""));
+              if (errors.target) setErrors((p) => ({ ...p, target: undefined }));
+            }}
             placeholder="0"
           />
         </View>
@@ -408,6 +448,8 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
           />
         </View>
       </View>
+
+      <FieldError message={errors.target} />
 
       {/* Target date — quick chips + calendar */}
       <Label dark={dark}>Target date</Label>
@@ -544,6 +586,10 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
         })}
       </View>
 
+      <FieldError
+        message={errors.deadline ?? errors.category ?? errors.color ?? errors._form}
+      />
+
       {/* Action row */}
       <View style={{ flexDirection: "row", gap: 10 }}>
         {editing ? (
@@ -573,13 +619,13 @@ export function GoalSheet({ visible, onClose, editing }: Props) {
             A plain View has no such wrapper and re-renders cleanly. */}
         <Pressable
           onPress={submit}
-          disabled={!canSubmit || submitting}
+          disabled={submitting}
           android_ripple={{ color: "rgba(255,255,255,0.18)" }}
           style={{
             flex: 1,
             borderRadius: 14,
             overflow: "hidden",
-            opacity: !canSubmit || submitting ? 0.5 : 1,
+            opacity: submitting ? 0.5 : 1,
             shadowColor: color,
             shadowOpacity: 0.4,
             shadowRadius: 14,
@@ -656,6 +702,7 @@ function AmountInput({
   placeholder: string;
   disabled?: boolean;
 }) {
+  const symbol = useCurrency((s) => s.info().symbol);
   return (
     <View
       style={{
@@ -677,7 +724,7 @@ function AmountInput({
           marginRight: 6,
         }}
       >
-        ₹
+        {symbol}
       </Text>
       <TextInput
         editable={!disabled}

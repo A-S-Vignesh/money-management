@@ -153,7 +153,7 @@ export default function PullToRefresh({
         }}
       >
         <div
-          className={`w-10 h-10 rounded-full bg-white shadow-md border border-gray-100 flex items-center justify-center ${
+          className={`w-10 h-10 rounded-full bg-white dark:bg-gray-900 shadow-md border border-gray-100 dark:border-gray-800 flex items-center justify-center ${
             triggered ? "text-indigo-600 dark:text-indigo-300" : "text-gray-400 dark:text-gray-500"
           }`}
         >

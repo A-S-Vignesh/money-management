@@ -29,6 +29,7 @@ import {
   Legend,
 } from "recharts";
 import { useAccounts } from "@/hooks/accounts/useAccounts";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { useHoldings, type Holding } from "@/hooks/holdings/useHoldings";
 import { usePortfolio } from "@/hooks/holdings/usePortfolio";
 import {
@@ -69,6 +70,7 @@ const todayYmd = () => new Date().toISOString().split("T")[0];
 // ═══════════════════════════════════════════════════════════════════
 export default function InvestmentPage() {
   const portfolio = usePortfolio();
+  const chart = useChartTheme();
   const [includeInactive, setIncludeInactive] = useState(false);
   const [typeFilter, setTypeFilter] = useState<HoldingType | "all">("all");
   const holdingsQuery = useHoldings({ includeInactive });
@@ -153,7 +155,7 @@ export default function InvestmentPage() {
           auto-creates a default "Brokerage" account on first holding,
           so the only remaining prerequisite is a cash/bank source. */}
       {!portfolio.isLoading && cashAccounts.length === 0 && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl p-4 flex items-start gap-3">
           <AlertCircle className="text-amber-600 dark:text-amber-300 mt-0.5 shrink-0" size={20} />
           <div className="flex-1 min-w-0">
             <p className="font-medium text-amber-900 dark:text-amber-200 text-sm">
@@ -253,6 +255,7 @@ export default function InvestmentPage() {
                       innerRadius={42}
                       outerRadius={78}
                       paddingAngle={2}
+                      stroke={chart.pieStroke}
                     >
                       {allocation.map((slice, i) => (
                         <Cell
@@ -264,11 +267,7 @@ export default function InvestmentPage() {
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: "1px solid #e5e7eb",
-                        fontSize: 12,
-                      }}
+                      contentStyle={chart.tooltip}
                       formatter={(v) => formatCurrency(Number(v))}
                       labelFormatter={(label) =>
                         holdingTypeLabels[label as HoldingType] || String(label)
@@ -349,7 +348,7 @@ export default function InvestmentPage() {
               message="No buys, sells or dividends yet"
             />
           ) : (
-            <div className="divide-y divide-gray-100">
+            <div className="divide-y divide-gray-100 dark:divide-gray-800">
               {recentActivity.map((t) => {
                 const isBuy = t.category === "Investment Buy";
                 const isSell = t.category === "Investment Sell";
@@ -474,7 +473,7 @@ export default function InvestmentPage() {
                     <th className="px-6 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                   {filteredHoldings.map((h) => (
                     <HoldingRow
                       key={h._id}
@@ -490,7 +489,7 @@ export default function InvestmentPage() {
               </table>
             </div>
             {/* Mobile cards */}
-            <div className="md:hidden divide-y divide-gray-100">
+            <div className="md:hidden divide-y divide-gray-100 dark:divide-gray-800">
               {filteredHoldings.map((h) => (
                 <HoldingCard
                   key={h._id}
@@ -654,7 +653,7 @@ function ErrorState({
 
 function TableSkeleton() {
   return (
-    <div className="animate-pulse divide-y divide-gray-100">
+    <div className="animate-pulse divide-y divide-gray-100 dark:divide-gray-800">
       {[...Array(5)].map((_, i) => (
         <div key={i} className="px-6 py-4 flex items-center gap-4">
           <div className="w-10 h-10 bg-gray-200 dark:bg-gray-700 rounded-lg" />

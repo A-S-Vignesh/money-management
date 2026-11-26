@@ -1,30 +1,17 @@
 // src/app/_layout.tsx — Money Nest root.
 //
-// Defensively wrapped in an ErrorBoundary so any module-load or render-time
-// crash shows up on screen with a stack trace, instead of Expo Go closing
-// silently.
+// Wrapped in an ErrorBoundary so a render-time crash shows a friendly
+// "Try again" screen (and is reported to Sentry) instead of the app closing.
+// Individual routes export their own ErrorBoundary as well.
 
 import "@/global.css";
-
-// ── Global JS error handler ─────────────────────────────────────────────
-// Captures uncaught errors from worklets, native callbacks, and async
-// fire-and-forgets that React's ErrorBoundary can't catch. Logs to Metro
-// so we can see what crashed even when the device shuts the app silently.
-if (typeof ErrorUtils !== "undefined") {
-  const __originalHandler = ErrorUtils.getGlobalHandler();
-  ErrorUtils.setGlobalHandler((error, isFatal) => {
-    console.error(`[GLOBAL ${isFatal ? "FATAL" : "ERROR"}]`, error?.message);
-    console.error(error?.stack);
-    __originalHandler?.(error, isFatal);
-  });
-}
 
 import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Stack } from "expo-router";
+import { Stack, useRouter, type Href } from "expo-router";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import {
   DarkTheme,
@@ -38,14 +25,37 @@ import { ThemeTransitionOverlay } from "@/components/ThemeTransitionOverlay";
 import { Toast } from "@/components/ui/Toast";
 import { AppLockGate } from "@/components/security/AppLockGate";
 import { queryClient } from "@/lib/queryClient";
-import { asyncStoragePersister } from "@/lib/asyncStoragePersister";
+import {
+  asyncStoragePersister,
+  shouldPersistQuery,
+} from "@/lib/asyncStoragePersister";
 import { useAuth } from "@/lib/auth";
 import {
   configureNotificationHandler,
+  subscribeToNotificationTaps,
+  syncServerPush,
   useNotifPrefs,
+  type NotificationData,
 } from "@/lib/notifications";
+import { initSentry } from "@/lib/sentry";
 import { useSecurity } from "@/lib/security";
 import { useTheme } from "@/lib/theme";
+
+// First statement after the (hoisted) imports. No-op unless
+// EXPO_PUBLIC_SENTRY_DSN is set.
+initSentry();
+
+// ── Global JS error handler (dev) ───────────────────────────────────────
+// Echo uncaught errors from worklets, native callbacks, and async
+// fire-and-forgets to Metro while developing. Production builds rely on
+// Sentry's own global handler instead (and console output is stripped).
+if (__DEV__ && typeof ErrorUtils !== "undefined") {
+  const __originalHandler = ErrorUtils.getGlobalHandler();
+  ErrorUtils.setGlobalHandler((error, isFatal) => {
+    console.error(`[GLOBAL ${isFatal ? "FATAL" : "ERROR"}]`, error);
+    __originalHandler?.(error, isFatal);
+  });
+}
 
 // Install the foreground-notification handler before any component
 // mounts so the very first incoming notification (e.g. a backend push
@@ -56,6 +66,28 @@ configureNotificationHandler();
 export const unstable_settings = {
   anchor: "index",
 };
+
+// Where a tapped notification should land, keyed by `data.type` (same keys
+// the backend sends and notifyBudgetCrossed uses).
+function routeForNotification(data: NotificationData): Href {
+  switch (data.type) {
+    case "budget":
+      return "/(tabs)/budgets";
+    case "goal":
+      return data.goalId
+        ? { pathname: "/goals/[id]", params: { id: data.goalId } }
+        : "/(tabs)/goals";
+    case "investment":
+    case "holding":
+      return data.holdingId
+        ? { pathname: "/holdings/[id]", params: { id: data.holdingId } }
+        : "/(tabs)/investments";
+    case "transaction":
+      return "/(tabs)/transactions";
+    default:
+      return "/(tabs)/notifications";
+  }
+}
 
 export default function RootLayout() {
   return (
@@ -76,6 +108,8 @@ function RootLayoutInner() {
   const securityReady = useSecurity((s) => s.hydrated);
   const hydrateNotifFor = useNotifPrefs((s) => s.hydrateFor);
   const notifReady = useNotifPrefs((s) => s.hydrated);
+  const notifUserId = useNotifPrefs((s) => s.currentUserId);
+  const router = useRouter();
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -90,7 +124,7 @@ function RootLayoutInner() {
       } catch (e) {
         // Don't let a SecureStore / AsyncStorage hiccup wedge the app —
         // we still want to render Login.
-        console.error("[hydration]", (e as Error)?.message);
+        if (__DEV__) console.error("[hydration]", e);
       }
     })();
     return () => cleanup?.();
@@ -116,6 +150,27 @@ function RootLayoutInner() {
     if (!authReady) return;
     void hydrateNotifFor(userId);
   }, [authReady, userId, hydrateNotifFor]);
+
+  // Server push registration: once the prefs for the signed-in user are
+  // loaded, (re-)register this device's Expo push token with the backend
+  // (or drop it if push is off). Runs on every sign-in / cold start so a
+  // rotated token or permission change is picked up.
+  useEffect(() => {
+    if (!authReady || !userId || notifUserId !== userId) return;
+    void syncServerPush();
+  }, [authReady, userId, notifUserId]);
+
+  // Notification taps → route by `data.type`. Only while signed in and once
+  // the navigator below is mounted (a cold-start tap resolves very early);
+  // if the app is locked the screen opens underneath the lock.
+  const navReady = authReady && themeReady && securityReady && notifReady;
+  useEffect(() => {
+    if (!navReady || !userId) return;
+    return subscribeToNotificationTaps((data) => {
+      // Next tick: let the initial index → (tabs) redirect settle first.
+      setTimeout(() => router.push(routeForNotification(data)), 0);
+    });
+  }, [navReady, userId, router]);
 
   // Note: the lock screen is raised directly by `hydrateFor` whenever it
   // loads a user whose biometric preference is on. That handles cold
@@ -153,7 +208,17 @@ function RootLayoutInner() {
         <ThemeProvider value={resolved === "dark" ? DarkTheme : DefaultTheme}>
           <PersistQueryClientProvider
             client={queryClient}
-            persistOptions={{ persister: asyncStoragePersister }}
+            persistOptions={{
+              persister: asyncStoragePersister,
+              maxAge: 24 * 60 * 60 * 1000,
+              // Never write money-bearing queries to plaintext AsyncStorage
+              // (explicit allow-list), and never persist mutations: a paused
+              // offline "add transaction" would sit on disk with its payload.
+              dehydrateOptions: {
+                shouldDehydrateQuery: shouldPersistQuery,
+                shouldDehydrateMutation: () => false,
+              },
+            }}
           >
             <StatusBar style={resolved === "dark" ? "light" : "dark"} />
             {/* Stack transition config:
@@ -176,8 +241,9 @@ function RootLayoutInner() {
                 So: live with the cosmetic flash in Expo Go for a clean
                 iOS-style slide in every real build. */}
             {/* AppLockGate wraps the navigator so its <LockScreen />
-                overlay sits above every route (incl. modals/sheets) but
-                under the theme-transition overlay. When biometric unlock
+                overlay sits above every route but under the
+                theme-transition overlay. Sheets/drawer are native Modal
+                windows, so they hide themselves while locked. When biometric unlock
                 is on and the app resumes after the configured timeout,
                 this is what blocks interaction until the user authenticates. */}
             <AppLockGate>

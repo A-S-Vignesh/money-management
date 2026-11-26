@@ -51,6 +51,16 @@ const BudgetSchema: Schema<IBudget> = new Schema(
   }
 );
 
+// Indexes match the real query shapes:
+//   • { userId, startDate ≤ now, endDate ≥ now } — active budgets in the
+//     notifications cron
+//   • { userId, category, startDate/endDate } — budget-threshold check after
+//     every expense (POST /api/transactions)
+//   • { userId } + createdAt sort (+ optional period) — budgets list
+BudgetSchema.index({ userId: 1, startDate: 1, endDate: 1 });
+BudgetSchema.index({ userId: 1, category: 1, startDate: 1, endDate: 1 });
+BudgetSchema.index({ userId: 1, createdAt: -1 });
+
 const Budget: Model<IBudget> =
   mongoose.models.Budget || mongoose.model<IBudget>("Budget", BudgetSchema);
 

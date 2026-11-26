@@ -50,7 +50,11 @@ export function formatCurrency(value: number, opts: Options | string = {}): stri
     return new Intl.NumberFormat(resolvedInfo.locale, {
       style: "currency",
       currency: currencyCode,
-      maximumFractionDigits: 0,
+      // Show minor units when present so rows reconcile with totals, but keep
+      // whole amounts clean (no trailing .00). JPY has 0 decimals; cents
+      // currencies allow up to 2.
+      minimumFractionDigits: 0,
+      maximumFractionDigits: resolvedInfo.decimals,
     }).format(value);
   } catch {
     return `${sign}${sym}${n.toLocaleString(resolvedInfo.locale)}`;

@@ -29,7 +29,19 @@ import {
 
 import { Tokens } from "@/lib/design";
 import { formatCurrency } from "@/lib/format";
+import { useCurrency } from "@/lib/currency";
 import { hapticMedium } from "@/lib/haptics";
+import {
+  adjustBalanceSchema,
+  createAccountSchema,
+  updateAccountSchema,
+} from "@/_shared/validations/account";
+import {
+  parseNumberInput,
+  serverFieldErrors,
+  validateForm,
+  type FieldErrors,
+} from "@/lib/validation";
 import {
   useAddAccount,
   useAdjustBalance,
@@ -39,6 +51,7 @@ import {
 } from "@/hooks/useAccounts";
 
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { FieldError } from "@/components/ui/FieldError";
 import { SheetHeader } from "@/components/transactions/SheetHeader";
 import { useColorScheme } from "@/hooks/useAppColorScheme";
 
@@ -93,6 +106,7 @@ function gradientFor(color: string): [string, string] {
 
 export function AccountSheet({ visible, onClose, editing }: Props) {
   const dark = useColorScheme() === "dark";
+  const symbol = useCurrency((s) => s.info().symbol);
 
   const [type, setType] = useState<UiType>(
     editing ? uiType(editing.type) : "bank",
@@ -102,22 +116,31 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
     editing ? String(editing.balance) : "",
   );
   const [color, setColor] = useState<string>(editing?.color ?? CARD_COLORS[0]);
+  // Raw account number. On edit we can't pre-fill it (only last4 is stored
+  // readably) — left blank means "keep the existing number".
+  const [accountNumber, setAccountNumber] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (field: string) =>
+    setErrors((p) => (p[field] ? { ...p, [field]: undefined } : p));
 
   // Reset when the sheet opens.
   useEffect(() => {
     if (!visible) return;
+    setErrors({});
     if (editing) {
       setType(uiType(editing.type));
       setName(editing.name);
       setBalance(String(editing.balance));
       setColor(editing.color ?? CARD_COLORS[0]);
+      setAccountNumber("");
       return;
     }
     setType("bank");
     setName("");
     setBalance("");
     setColor(CARD_COLORS[0]);
+    setAccountNumber("");
   }, [visible, editing]);
 
   const addMut = useAddAccount();
@@ -130,42 +153,62 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
   // for broker accounts in edit mode (the backend rejects adjusting those).
   const canAdjustBalance = type !== "broker";
 
-  const canSubmit = name.trim().length >= 2 && Number(balance) >= 0;
-
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const trimmedNumber = accountNumber.replace(/[^0-9]/g, "");
+    const meta = {
+      name: name.trim(),
+      type: backendType(type),
+      color,
+      ...(trimmedNumber ? { accountNumber: trimmedNumber } : {}),
+    };
+    // Create: a blank opening balance means 0. Edit: blank is an error —
+    // silently treating it as 0 would book an adjustment wiping the balance.
+    const targetBalance = !editing && balance.trim() === "" ? 0 : parseNumberInput(balance);
+    const balanceChanged =
+      !!editing && canAdjustBalance && targetBalance !== editing.balance;
+
+    const check = editing
+      ? validateForm(
+          updateAccountSchema,
+          meta,
+          canAdjustBalance
+            ? { balance: { schema: adjustBalanceSchema.shape.balance, value: targetBalance } }
+            : {},
+        )
+      : validateForm(createAccountSchema, { ...meta, balance: targetBalance });
+    if (!check.ok) {
+      setErrors(check.errors);
+      return;
+    }
+    setErrors({});
     hapticMedium();
     setSubmitting(true);
     try {
       if (editing) {
         // Name/type/color go through the normal update. Balance is derived
         // from transactions, so a changed amount is posted as an adjustment
-        // transaction instead of a direct field write.
-        await updateMut.mutateAsync({
-          name: name.trim(),
-          type: backendType(type),
-          color,
-        });
-        const target = Number(balance) || 0;
-        if (canAdjustBalance && target !== editing.balance) {
-          await adjustMut.mutateAsync({ balance: target });
+        // transaction instead of a direct field write. A blank account number
+        // is omitted so the existing one is kept.
+        await updateMut.mutateAsync(meta);
+        if (balanceChanged) {
+          await adjustMut.mutateAsync({ balance: targetBalance });
         }
       } else {
-        await addMut.mutateAsync({
-          name: name.trim(),
-          type: backendType(type),
-          balance: Number(balance) || 0,
-          color,
-        });
+        await addMut.mutateAsync({ ...meta, balance: targetBalance });
       }
       onClose();
     } catch (err) {
       const e = err as { message?: string; fields?: Record<string, string[]> };
-      const firstField = e.fields ? Object.values(e.fields)[0]?.[0] : undefined;
-      Alert.alert(
-        editing ? "Couldn't update account" : "Couldn't create account",
-        firstField ?? e.message ?? "Try again.",
-      );
+      const fieldErrs = serverFieldErrors(e.fields);
+      if (Object.keys(fieldErrs).length) {
+        setErrors(fieldErrs);
+      } else {
+        Alert.alert(
+          editing ? "Couldn't update account" : "Couldn't create account",
+          e.message ?? "Try again.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -349,7 +392,10 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
         placeholder="HDFC Savings, Amazon Pay, etc."
         placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
         value={name}
-        onChangeText={setName}
+        onChangeText={(v) => {
+          setName(v);
+          clearError("name");
+        }}
         style={{
           height: 48,
           paddingHorizontal: 14,
@@ -359,9 +405,51 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
           borderColor: dark ? Tokens.borderDark : Tokens.border,
           color: dark ? Tokens.textDarkPrimary : Tokens.text,
           fontSize: 14.5,
-          marginBottom: 18,
+          marginBottom: errors.name ? 8 : 18,
         }}
       />
+      <FieldError message={errors.name} />
+
+      {/* Account number — optional. Stored securely (last 4 + a server-side
+          hash; never plaintext). Used to auto-match imported statements. */}
+      <Label dark={dark}>Account number (optional)</Label>
+      <TextInput
+        placeholder={
+          editing?.accountNumberLast4
+            ? `Currently •••• ${editing.accountNumberLast4} — type to change`
+            : "e.g. 035100050314773"
+        }
+        placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
+        value={accountNumber}
+        onChangeText={(v) => {
+          setAccountNumber(v.replace(/[^0-9]/g, ""));
+          clearError("accountNumber");
+        }}
+        keyboardType="number-pad"
+        style={{
+          height: 48,
+          paddingHorizontal: 14,
+          borderRadius: 14,
+          backgroundColor: dark ? Tokens.cardSoftDark : Tokens.card,
+          borderWidth: 1,
+          borderColor: dark ? Tokens.borderDark : Tokens.border,
+          color: dark ? Tokens.textDarkPrimary : Tokens.text,
+          fontSize: 14.5,
+          marginBottom: 6,
+        }}
+      />
+      <Text
+        style={{
+          fontSize: 11.5,
+          lineHeight: 16,
+          color: dark ? Tokens.textDimDark : Tokens.textDim,
+          marginBottom: 18,
+        }}
+      >
+        Digits only — stored securely (last 4 shown). Used to match imported
+        statements.
+      </Text>
+      <FieldError message={errors.accountNumber} />
 
       {/* Balance. On create this is the opening balance; on edit it's the
           current balance — changing it books an `adjustment` transaction for
@@ -392,12 +480,15 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
                 marginRight: 6,
               }}
             >
-              ₹
+              {symbol}
             </Text>
             <TextInput
               keyboardType="numeric"
               value={balance}
-              onChangeText={(v) => setBalance(v.replace(/[^0-9.]/g, ""))}
+              onChangeText={(v) => {
+                setBalance(v.replace(/[^0-9.]/g, ""));
+                clearError("balance");
+              }}
               placeholder="0"
               placeholderTextColor={dark ? Tokens.textDimDark : Tokens.textDim}
               style={{
@@ -410,6 +501,7 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
               }}
             />
           </View>
+          <FieldError message={errors.balance} spacing={editing ? 8 : 18} />
           {editing ? (
             <Text
               style={{
@@ -508,13 +600,13 @@ export function AccountSheet({ visible, onClose, editing }: Props) {
             memoises its own style prop, which was eating the update. */}
         <Pressable
           onPress={submit}
-          disabled={!canSubmit || submitting}
+          disabled={submitting}
           android_ripple={{ color: "rgba(255,255,255,0.18)" }}
           style={{
             flex: 1,
             borderRadius: 14,
             overflow: "hidden",
-            opacity: !canSubmit || submitting ? 0.5 : 1,
+            opacity: submitting ? 0.5 : 1,
             shadowColor: color,
             shadowOpacity: 0.4,
             shadowRadius: 14,

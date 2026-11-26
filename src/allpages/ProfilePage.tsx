@@ -72,7 +72,6 @@ export default function ProfilePage() {
   const [editMode, setEditMode] = useState(false);
   const [formErrors, setFormErrors] = useState<FormErrors>({});
   const [tempData, setTempData] = useState<UpdateProfileInput>({});
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -198,7 +197,7 @@ export default function ProfilePage() {
                     onChange={handleInputChange}
                     className={`w-full px-3 py-2.5 border rounded-xl text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                       formErrors.name
-                        ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                         : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                     }`}
                     placeholder="Enter your name"
@@ -245,7 +244,7 @@ export default function ProfilePage() {
                         onChange={handleInputChange}
                         className={`w-full pl-10 pr-4 py-2.5 border rounded-xl text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                           formErrors.phoneNo
-                            ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                            ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                             : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                         }`}
                         placeholder="+91 9876543210"
@@ -275,7 +274,7 @@ export default function ProfilePage() {
                       onChange={handleInputChange}
                       className={`w-full pl-10 pr-4 py-2.5 border rounded-xl text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 ${
                         formErrors.dob
-                          ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+                          ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
                           : "border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                       }`}
                     />
@@ -383,10 +382,8 @@ export default function ProfilePage() {
           <SecurityCard
             tone="indigo"
             icon={<ShieldCheck className="text-indigo-600 dark:text-indigo-300" size={20} />}
-            title="Password"
-            description="Keep your account secure"
-            actionLabel="Change Password"
-            onAction={() => setShowPasswordModal(true)}
+            title="Sign-in Method"
+            description="You sign in securely with Google"
           />
           <SecurityCard
             tone="green"
@@ -429,76 +426,8 @@ export default function ProfilePage() {
         <span className="text-gray-400 dark:text-gray-500">›</span>
       </Link>
 
-      {/* ── Change Password Modal ──────── */}
-      {showPasswordModal &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center z-[200] md:p-4">
-            <div className="bg-white dark:bg-gray-900 rounded-t-[2rem] md:rounded-2xl w-full max-w-md shadow-2xl animate-slide-up md:animate-none flex flex-col max-h-[90vh]">
-              <div className="w-12 h-1.5 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mt-4 mb-2 md:hidden"></div>
-
-              <div className="flex justify-between items-center px-6 pt-2 md:pt-6 pb-4 border-b border-gray-100 dark:border-gray-800">
-                <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">
-                  Change Password
-                </h2>
-                <button
-                  onClick={() => setShowPasswordModal(false)}
-                  className="p-2 text-gray-400 dark:text-gray-500 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setShowPasswordModal(false);
-                }}
-                className="p-6 space-y-5 overflow-y-auto mb-6"
-              >
-                {[
-                  { label: "Current Password", placeholder: "Enter current password" },
-                  { label: "New Password", placeholder: "Enter new password" },
-                  { label: "Confirm New Password", placeholder: "Confirm new password" },
-                ].map((field) => (
-                  <div key={field.label}>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      {field.label}
-                    </label>
-                    <div className="relative">
-                      <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500">
-                        <Lock size={16} />
-                      </div>
-                      <input
-                        type="password"
-                        className="w-full pl-10 pr-4 py-2.5 border border-gray-300 dark:border-gray-700 rounded-xl text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-                        placeholder={field.placeholder}
-                        required
-                      />
-                    </div>
-                  </div>
-                ))}
-
-                <div className="flex gap-3 pt-4 mt-6 border-t border-gray-100 dark:border-gray-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowPasswordModal(false)}
-                    className="flex-1 px-4 py-3 md:py-2.5 text-sm text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-700 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-800 font-medium cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 flex justify-center items-center px-4 py-3 md:py-2.5 bg-indigo-600 text-white text-sm rounded-xl font-medium hover:bg-indigo-700 cursor-pointer transition-colors"
-                  >
-                    Update Password
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {/* Change Password modal removed: this app authenticates via Google
+          OAuth, so there is no password to change. */}
     </div>
   );
 }
@@ -546,7 +475,7 @@ function SecurityCard({
   icon: React.ReactNode;
   title: string;
   description: string;
-  actionLabel: string;
+  actionLabel?: string;
   onAction?: () => void;
   href?: string;
 }) {
@@ -564,21 +493,22 @@ function SecurityCard({
         <h4 className="font-medium text-gray-900 dark:text-gray-100">{title}</h4>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">{description}</p>
-      {href ? (
-        <Link
-          href={href}
-          className="text-sm text-indigo-600 dark:text-indigo-300 font-medium hover:text-indigo-800"
-        >
-          {actionLabel}
-        </Link>
-      ) : (
-        <button
-          onClick={onAction}
-          className="text-sm text-indigo-600 dark:text-indigo-300 font-medium hover:text-indigo-800"
-        >
-          {actionLabel}
-        </button>
-      )}
+      {actionLabel &&
+        (href ? (
+          <Link
+            href={href}
+            className="text-sm text-indigo-600 dark:text-indigo-300 font-medium hover:text-indigo-800"
+          >
+            {actionLabel}
+          </Link>
+        ) : (
+          <button
+            onClick={onAction}
+            className="text-sm text-indigo-600 dark:text-indigo-300 font-medium hover:text-indigo-800"
+          >
+            {actionLabel}
+          </button>
+        ))}
     </div>
   );
 }

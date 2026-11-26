@@ -115,13 +115,13 @@ export default function MobileSelect({
     setQuery("");
   };
 
-  const triggerClass = `w-full flex items-center justify-between gap-2 px-3 py-2.5 border rounded-xl text-sm text-left bg-white transition-colors ${
+  const triggerClass = `w-full flex items-center justify-between gap-2 px-3 py-2.5 border rounded-xl text-sm text-left bg-white dark:bg-gray-800 transition-colors ${
     disabled
       ? "opacity-60 cursor-not-allowed"
-      : "hover:border-gray-400 cursor-pointer"
+      : "hover:border-gray-400 dark:hover:border-gray-500 cursor-pointer"
   } ${
     error
-      ? "border-red-300 bg-red-50 dark:bg-red-950/30"
+      ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30"
       : "border-gray-300 dark:border-gray-700 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
   } ${className ?? ""}`;
 
@@ -197,7 +197,7 @@ export default function MobileSelect({
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="Search…"
-                      className="w-full pl-9 pr-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                     />
                   </div>
                 </div>
@@ -221,8 +221,8 @@ export default function MobileSelect({
                         className={`w-full flex items-center gap-3 px-5 py-3 text-left transition-colors ${
                           opt.disabled
                             ? "opacity-50 cursor-not-allowed"
-                            : "hover:bg-gray-50 dark:hover:bg-gray-800 active:bg-gray-100"
-                        } ${isSelected ? "bg-indigo-50/60" : ""}`}
+                            : "hover:bg-gray-50 dark:hover:bg-gray-800 active:bg-gray-100 dark:active:bg-gray-700"
+                        } ${isSelected ? "bg-indigo-50/60 dark:bg-indigo-950/40" : ""}`}
                       >
                         {opt.icon && (
                           <span className="shrink-0 text-gray-500 dark:text-gray-400">

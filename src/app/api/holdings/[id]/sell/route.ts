@@ -9,10 +9,21 @@ import Holding from "@/models/Holding";
 import Account from "@/models/Account";
 import Transaction from "@/models/Transaction";
 import { sellHoldingSchema } from "@/validations/holding";
-import mongoose from "mongoose";
+import { isObjectId } from "@/validations/common";
 import { getUserId } from "@/lib/mobileAuth";
-
-const isProd = process.env.NODE_ENV === "production";
+import { runInTransaction, TxAbort } from "@/lib/mongoTransaction";
+import { userMoneyFormatter } from "@/lib/moneyFormat";
+import {
+  applySell,
+  roundMoney,
+  roundQuantity,
+  roundUnitPrice,
+} from "@/lib/money";
+import {
+  AccountUnavailableError,
+  applyBalanceDeltas,
+  transactionBalanceDeltas,
+} from "@/lib/recomputeBalance";
 
 export async function POST(
   req: Request,
@@ -27,7 +38,22 @@ export async function POST(
   }
 
   const { id } = await params;
-  const body = await req.json();
+  if (!isObjectId(id)) {
+    return Response.json(
+      { message: "Holding not found", type: "error", success: false },
+      { status: 404 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
   const parsed = sellHoldingSchema.safeParse(body);
   if (!parsed.success) {
     return Response.json(
@@ -46,30 +72,128 @@ export async function POST(
   try {
     await connectToDatabase();
 
-    const holding = await Holding.findOne({ _id: id, userId });
-    if (!holding) {
-      return Response.json(
-        { message: "Holding not found", type: "error", success: false },
-        { status: 404 },
+    const { holding, realizedDelta } = await runInTransaction(async (session) => {
+      const current = await Holding.findOne({ _id: id, userId }).session(
+        session ?? null,
       );
-    }
-    if (quantity > holding.quantity) {
-      return Response.json(
-        {
-          message: `Cannot sell ${quantity}; only ${holding.quantity} held`,
+      if (!current) {
+        throw new TxAbort(404, {
+          message: "Holding not found",
           type: "error",
           success: false,
-        },
-        { status: 400 },
-      );
-    }
+        });
+      }
+      if (String(current.accountId) === toAccountId) {
+        throw new TxAbort(400, {
+          message: "Send the proceeds to a different account than the investment account.",
+          type: "error",
+          success: false,
+        });
+      }
 
-    const cashAccount = await Account.findOne({
-      _id: toAccountId,
-      userId,
-      isDeleted: { $ne: true },
+      // realized P&L = (sellPrice − avgCost) × qty, against the average cost
+      // of the row we're about to update (read in-session, CAS-guarded below)
+      // — previously avgCost was read outside the transaction, so a buy
+      // landing in between skewed the P&L.
+      const next = applySell(current, quantity, pricePerUnit);
+      if (!next) {
+        throw new TxAbort(400, {
+          message: `Cannot sell ${quantity}; only ${roundQuantity(current.quantity)} held`,
+          type: "error",
+          success: false,
+        });
+      }
+      if (next.proceeds <= 0) {
+        throw new TxAbort(422, {
+          message: "Sale value must be at least 0.01",
+          type: "error",
+          success: false,
+        });
+      }
+
+      const cashAccount = await Account.findOne({
+        _id: toAccountId,
+        userId,
+        isDeleted: { $ne: true },
+      })
+        .select("_id type")
+        .session(session ?? null);
+      if (!cashAccount || cashAccount.type === "system") {
+        throw new TxAbort(400, {
+          message: "Destination account not found",
+          type: "error",
+          success: false,
+        });
+      }
+
+      // Atomic, concurrency-safe position update: compare-and-set on the
+      // quantity AND average cost we computed from, so two simultaneous sells
+      // can't drive the position negative and a concurrent buy can't be
+      // overwritten. A position that rounds to 0 at 6dp is closed — no float
+      // dust left behind as an "active" holding.
+      const updated = await Holding.findOneAndUpdate(
+        {
+          _id: current._id,
+          userId,
+          quantity: current.quantity,
+          avgCostPrice: current.avgCostPrice,
+        },
+        {
+          $set: {
+            quantity: next.quantity,
+            isActive: !next.closed,
+            realizedPnL: roundMoney((current.realizedPnL ?? 0) + next.realizedDelta),
+            currentPrice: roundUnitPrice(pricePerUnit),
+            priceUpdatedAt: new Date(),
+          },
+        },
+        { session, new: true },
+      );
+      if (!updated) {
+        throw new TxAbort(409, {
+          message: "Holding quantity changed — please retry the sale.",
+          type: "error",
+          success: false,
+        });
+      }
+
+      const transfer = {
+        type: "transfer" as const,
+        amount: next.proceeds,
+        fromAccountId: String(current.accountId),
+        toAccountId,
+      };
+      await Transaction.create(
+        [
+          {
+            ...transfer,
+            userId,
+            description: `Sell ${quantity} ${current.symbol || current.name}`,
+            category: "Investment Sell",
+            date: date ? new Date(date) : new Date(),
+            holdingId: current._id,
+          },
+        ],
+        { session },
+      );
+
+      await applyBalanceDeltas(transactionBalanceDeltas(transfer), userId, session);
+      return { holding: updated, realizedDelta: next.realizedDelta };
     });
-    if (!cashAccount) {
+
+    const money = await userMoneyFormatter(userId);
+    return Response.json({
+      message:
+        realizedDelta >= 0
+          ? `Sold — realized gain ${money(realizedDelta)}`
+          : `Sold — realized loss ${money(Math.abs(realizedDelta))}`,
+      type: "success",
+      success: true,
+      data: { holding, realizedDelta },
+    });
+  } catch (error) {
+    if (error instanceof TxAbort) return error.toResponse();
+    if (error instanceof AccountUnavailableError) {
       return Response.json(
         {
           message: "Destination account not found",
@@ -79,76 +203,6 @@ export async function POST(
         { status: 400 },
       );
     }
-
-    const proceeds = +(quantity * pricePerUnit).toFixed(2);
-    const realizedDelta = +((pricePerUnit - holding.avgCostPrice) * quantity).toFixed(2);
-
-    let dbSession: mongoose.ClientSession | undefined;
-    if (isProd) {
-      dbSession = await mongoose.startSession();
-      dbSession.startTransaction();
-    }
-
-    try {
-      holding.quantity = +(holding.quantity - quantity).toFixed(6);
-      holding.realizedPnL = +(holding.realizedPnL + realizedDelta).toFixed(2);
-      holding.currentPrice = pricePerUnit;
-      holding.priceUpdatedAt = new Date();
-      if (holding.quantity === 0) {
-        holding.isActive = false;
-      }
-      await holding.save(isProd ? { session: dbSession } : undefined);
-
-      await Transaction.create(
-        [
-          {
-            userId,
-            type: "transfer",
-            description: `Sell ${quantity} ${holding.symbol || holding.name}`,
-            category: "Investment Sell",
-            amount: proceeds,
-            date: date ? new Date(date) : new Date(),
-            fromAccountId: holding.accountId,
-            toAccountId,
-            holdingId: holding._id,
-          },
-        ],
-        isProd ? { session: dbSession } : undefined,
-      );
-
-      await Account.findByIdAndUpdate(
-        holding.accountId,
-        { $inc: { balance: -proceeds } },
-        isProd ? { session: dbSession } : undefined,
-      );
-      await Account.findByIdAndUpdate(
-        toAccountId,
-        { $inc: { balance: proceeds } },
-        isProd ? { session: dbSession } : undefined,
-      );
-
-      if (isProd && dbSession) {
-        await dbSession.commitTransaction();
-        dbSession.endSession();
-      }
-
-      return Response.json({
-        message:
-          realizedDelta >= 0
-            ? `Sold — realized gain ₹${realizedDelta.toLocaleString("en-IN")}`
-            : `Sold — realized loss ₹${Math.abs(realizedDelta).toLocaleString("en-IN")}`,
-        type: "success",
-        success: true,
-        data: { holding, realizedDelta },
-      });
-    } catch (txErr) {
-      if (isProd && dbSession) {
-        await dbSession.abortTransaction();
-        dbSession.endSession();
-      }
-      throw txErr;
-    }
-  } catch (error) {
     console.error("POST /api/holdings/[id]/sell error:", error);
     return Response.json(
       { message: "Failed to record sell", type: "error", success: false },

@@ -1,9 +1,13 @@
+import { after } from "next/server";
 import Budget from "@/models/Budget";
 import Transaction from "@/models/Transaction";
 import { connectToDatabase } from "@/lib/mongodb";
+import { roundMoney } from "@/lib/money";
 import { createBudgetSchema } from "@/validations/budget";
 import { createNotification } from "@/lib/notifications";
+import { userMoneyFormatter } from "@/lib/moneyFormat";
 import { getUserId } from "@/lib/mobileAuth";
+import { getPeriodRange } from "@/utils/getBudgetPeriod";
 import mongoose, { type PipelineStage } from "mongoose";
 
 // ✅ GET: Fetch budgets with pagination + period filter
@@ -48,7 +52,7 @@ export async function GET(req: Request) {
     // budget defines its own [startDate, endDate] window, so we $facet by
     // budget id — gives O(1) round-trips instead of N+1.
     const userObjectId = new mongoose.Types.ObjectId(String(userId));
-    let spentByBudgetId = new Map<string, number>();
+    const spentByBudgetId = new Map<string, number>();
     if (budgets.length) {
       const facet: Record<string, PipelineStage.FacetPipelineStage[]> = {};
       for (const b of budgets) {
@@ -69,7 +73,7 @@ export async function GET(req: Request) {
         for (const [bid, rows] of Object.entries(agg) as Array<
           [string, Array<{ total: number }>]
         >) {
-          spentByBudgetId.set(bid, rows[0]?.total ?? 0);
+          spentByBudgetId.set(bid, roundMoney(rows[0]?.total ?? 0));
         }
       }
     }
@@ -114,9 +118,18 @@ export async function POST(req: Request) {
     );
   }
 
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json(
+      { message: "Request body must be valid JSON", type: "error", success: false },
+      { status: 400 },
+    );
+  }
+
   try {
     await connectToDatabase();
-    const body = await req.json();
 
     // Validate with Zod
     const parsed = createBudgetSchema.safeParse(body);
@@ -133,19 +146,33 @@ export async function POST(req: Request) {
       );
     }
 
+    // The model requires startDate/endDate ("calculated from period"). Derive
+    // them server-side from the chosen period so they're always present and
+    // consistent — the schema accepts client dates as optional, but the period
+    // is authoritative (avoids a 500 on missing dates and client tampering).
+    const { startDate, endDate } = getPeriodRange(parsed.data.period);
+
+    const allocated = roundMoney(parsed.data.allocated);
     const newBudget = await Budget.create({
       userId,
       ...parsed.data,
+      allocated,
+      startDate,
+      endDate,
       createdAt: new Date(),
     });
 
-    // Fire-and-forget notification
-    createNotification({
-      userId,
-      type: "budget",
-      title: `New Budget: ${parsed.data.name}`,
-      message: `₹${parsed.data.allocated.toLocaleString("en-IN")} allocated for ${parsed.data.category} (${parsed.data.period})`,
-    }).catch(() => {});
+    // Notification after the response, via after() so a serverless runtime
+    // doesn't freeze it mid-flight (createNotification never throws).
+    after(async () => {
+      const money = await userMoneyFormatter(userId);
+      await createNotification({
+        userId,
+        type: "budget",
+        title: `New Budget: ${parsed.data.name}`,
+        message: `${money(allocated)} allocated for ${parsed.data.category} (${parsed.data.period})`,
+      });
+    });
 
     return Response.json(
       {

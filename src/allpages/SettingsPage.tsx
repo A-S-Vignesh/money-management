@@ -3,7 +3,7 @@
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { signOut } from "next-auth/react";
+import { signOutSecurely } from "@/hooks/signOutSecurely";
 import {
   Globe,
   Bell,
@@ -498,7 +498,7 @@ export default function SettingsPage() {
           onClose={() => setShowDeleteModal(false)}
           onDeleted={async () => {
             // After server wipes the data, sign the user out and redirect
-            await signOut({ callbackUrl: "/" });
+            await signOutSecurely({ callbackUrl: "/" });
           }}
         />
       )}
